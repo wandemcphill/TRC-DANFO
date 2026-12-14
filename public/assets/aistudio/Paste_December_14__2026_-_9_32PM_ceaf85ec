@@ -1,0 +1,2874 @@
+# CRITICAL ARCHITECTURAL DIRECTIVE — TRC PLATFORM EMBEDDING
+
+## 1. THIS IS A GAME MODULE WITHIN THE EXISTING TRC PLATFORM
+
+TRC Danfo is being developed as an integrated game for the existing The Remnant Clan (TRC) platform.
+
+It is NOT intended to become an independent gaming website, a separate commercial platform or a standalone application requiring its own user registration.
+
+Google AI Studio is the development environment used to build the complete game.
+
+The completed source code will subsequently be handed to Cursor, which will integrate it into the existing TRC application.
+
+You must therefore build the game as a self-contained, modular and reusable game application that can be mounted inside the existing TRC React platform.
+
+The game may have a standalone development preview for testing, but this is only a development environment.
+
+The final product must operate within TRC's existing platform.
+
+## 2. CURSOR IS THE INTEGRATION ENGINEER, NOT THE GAME DEVELOPER
+
+This distinction is mandatory.
+
+Your responsibility is to build the complete TRC Danfo game.
+
+Cursor's responsibility will be to integrate the completed game into the existing TRC codebase and connect its platform-facing services.
+
+Do not leave Cursor with unfinished gameplay systems.
+
+Do not deliver just a prototype and expect Cursor to build the remaining game.
+
+Do not defer the vehicle physics, environment, animations, characters, traffic, passenger system, conductor logic, career progression, economy, advertising network, competitive systems or other game features to Cursor.
+
+Every feature in the master specification must be implemented in the game source.
+
+Cursor should primarily need to:
+
+- Import the completed game module.
+- Mount it inside the existing TRC application.
+- Connect the existing TRC authentication and player identity.
+- Connect the appropriate platform wallet and transaction services.
+- Connect TRC gifting.
+- Connect player profiles and permissions.
+- Connect leaderboards and competitive services.
+- Connect persistent career storage.
+- Connect relevant advertising administration services.
+- Configure the application route.
+- Resolve integration-specific dependencies.
+- Test the complete game within the TRC environment.
+
+Cursor must not need to recreate the game.
+
+## 3. BUILD A MOUNTABLE REACT GAME MODULE
+
+The main game must be encapsulated in a reusable React component.
+
+Create a primary entry point named:
+
+`TRCDanfoGame`
+
+It must be possible for the TRC application to import and mount this component without importing an entire independent application shell.
+
+For example, the intended integration should conceptually resemble:
+
+```tsx
+<TRCDanfoGame
+  platformBridge={trcPlatformBridge}
+  player={currentPlayer}
+  settings={gameSettings}
+/>
+```
+
+This is an integration contract, not a demand that the host platform already has these exact prop names.
+
+Create the required TypeScript interfaces and document them.
+
+The game module must:
+
+- Mount inside a host React component.
+- Fill the available game viewport.
+- Resize correctly with its parent container.
+- Support browser fullscreen where permitted.
+- Clean up rendering loops and event listeners when unmounted.
+- Pause appropriately when hidden or inactive.
+- Restore gameplay when mounted or resumed.
+- Avoid interfering with the host application's global styles.
+- Avoid interfering with the host application's keyboard shortcuts.
+- Avoid creating duplicate navigation systems.
+- Avoid changing the host application's authentication state.
+- Avoid registering conflicting global event handlers.
+
+Keep all gameplay components and styling appropriately scoped.
+
+The TRC platform should control the route and surrounding application navigation.
+
+## 4. DO NOT BUILD A SECOND AUTHENTICATION SYSTEM
+
+TRC already owns the platform account and authentication experience.
+
+Do not create:
+
+- A separate Danfo registration page.
+- A separate Danfo login page.
+- A competing account database.
+- A separate user identity system.
+- A second password system.
+- A second platform profile.
+
+The game must be capable of receiving an authenticated player identity and the permissions relevant to that player through its platform integration interface.
+
+For standalone development previews, provide a clearly labelled development player adapter.
+
+Never confuse a development identity with a genuine TRC account.
+
+## 5. DO NOT BUILD A COMPETING TRC WALLET
+
+TRC remains the authority for its platform wallet and financial transactions.
+
+The game must not create an independent implementation that competes with the TRC wallet.
+
+Build the game's own internal transport simulation economy for:
+
+- Passenger fares.
+- Fuel.
+- Repairs.
+- Vehicle purchases.
+- Agbero levies.
+- Cargo contracts.
+- Operating expenses.
+- Current-day earnings.
+- Banked career savings.
+- Career profits.
+
+These are game-economy records unless an explicitly authorised TRC service says otherwise.
+
+Do not invent a conversion rate between in-game money and TRC Coins.
+
+Do not automatically convert transport revenue into real TRC Coins.
+
+Do not permit the game to mint, withdraw or transfer actual TRC Coins independently.
+
+TRC wallet operations must be delegated to authorised TRC platform services through a documented integration interface.
+
+For testing, use a separate local game-economy adapter.
+
+Clearly distinguish in-game transport money from actual TRC wallet balances.
+
+## 6. BUILD THE TRC PLATFORM BRIDGE
+
+Create a documented, typed integration layer called:
+
+`TRCPlatformBridge`
+
+It must provide clearly defined contracts for the services the game needs from the host platform.
+
+Include interfaces for:
+
+### Player identity
+- Retrieve authenticated player identity.
+- Retrieve player profile.
+- Retrieve permitted player information.
+- Retrieve player access permissions.
+
+### Wallet and transactions
+- Request an approved wallet operation where applicable.
+- Retrieve authorised transaction results.
+- Receive verified transaction outcomes.
+- Prevent duplicate requests.
+- Handle rejected or failed operations.
+
+All financial operations must be validated by the authoritative server.
+
+### Gifting
+- Retrieve eligible recipients.
+- Submit gifting requests.
+- Receive transaction status.
+- Display confirmed gifting results.
+- Maintain gifting history.
+
+### Player progression
+- Submit completed career results.
+- Retrieve authoritative rankings.
+- Retrieve permitted player records.
+- Synchronise supported progression data.
+
+### Competition
+- Create or join supported challenges.
+- Receive competition session information.
+- Submit verified results.
+- Retrieve competition history.
+
+### Spectator functionality
+- Request authorised spectator access.
+- Receive session information.
+- Subscribe to permitted gameplay events.
+- Exit spectator sessions cleanly.
+
+### Persistence
+- Load player career state.
+- Save career state.
+- Synchronise supported vehicle ownership.
+- Synchronise permitted player settings.
+
+### Advertising
+- Retrieve authorised advertising configuration.
+- Retrieve billboard campaign information.
+- Report supported campaign events.
+- Receive campaign availability information.
+
+The bridge must provide explicit success, failure, pending and disconnected states.
+
+Do not silently treat failed platform requests as successful.
+
+## 7. BUILD COMPLETE GAME FUNCTIONALITY BEFORE PLATFORM CONNECTION
+
+The unconnected development version must still be a complete playable game.
+
+Create local development adapters for platform-dependent features.
+
+These adapters should allow the entire game to be tested without access to TRC production services.
+
+The local adapters must support:
+
+- Development player identity.
+- Local career persistence.
+- Simulated game wallet responses only where needed for testing.
+- Local gifting test transactions.
+- Local competitive sessions.
+- Local leaderboards.
+- Local spectator testing.
+- Local advertising campaigns.
+
+Every local transaction or test result must be visibly identifiable as development data.
+
+Do not present a local test transaction as a real TRC transaction.
+
+Use a clean adapter pattern so Cursor can replace development implementations with actual TRC services without rewriting the gameplay systems.
+
+## 8. THE COMPLETE GAME MUST BE DELIVERED
+
+Do not limit development to a minimum viable demo.
+
+Implement the complete game defined by the master specification.
+
+This includes:
+
+- Lagos open-world environment.
+- Third Mainland Bridge.
+- Carter Bridge.
+- Connected road networks.
+- Road navigation.
+- Keke Napep.
+- White Korope.
+- Yellow Danfo.
+- Vehicle physics.
+- Vehicle interiors.
+- Driver character customisation.
+- Animated human characters.
+- Conductor AI.
+- Passenger AI.
+- Passenger demand.
+- Passenger boarding and alighting.
+- Fare collection.
+- Group passenger pickups.
+- Contextual robbery encounters.
+- Protected financial accounting.
+- Day and night.
+- Twilight.
+- Weather.
+- Flooding conditions.
+- Traffic AI.
+- Pedestrian behaviour.
+- Traffic enforcement.
+- Agbero interactions.
+- Fuel stations.
+- Fuel scarcity.
+- Repairs.
+- Vehicle ownership.
+- Cargo contracts.
+- Physical 3D advertising billboards.
+- Advertising campaigns.
+- Advertising reporting.
+- Career progression.
+- Career seasons.
+- Profit rankings.
+- Danfo Duel.
+- Spectator functionality.
+- Gifting.
+- Complete user interfaces.
+- Game audio.
+- Local persistence.
+- Backend integration adapters.
+
+Every feature must have actual implementation logic.
+
+A menu, interface, mockup or unfinished service does not constitute an implemented feature.
+
+Do not mark a feature complete merely because its architecture exists.
+
+## 9. EMBEDDING MUST NOT CHANGE THE GAME EXPERIENCE
+
+Embedding the game must not reduce its visual or gameplay quality.
+
+The 3D environment must still use the available full viewport.
+
+The game must retain:
+
+- Real-time rendering.
+- Camera control.
+- Physics.
+- Animations.
+- Audio.
+- World simulation.
+- Character interactions.
+- Traffic.
+- Vehicle control.
+- All gameplay interfaces.
+
+The game must not become a small canvas inside a conventional dashboard.
+
+The TRC platform provides the surrounding application framework, but the actual game experience must remain immersive.
+
+## 10. INTEGRATION DELIVERABLES FOR CURSOR
+
+Provide a dedicated directory and documentation for handover.
+
+Include:
+
+`/src/games/trc-danfo/`
+
+Within this structure, provide:
+
+- Main game entry component.
+- Complete gameplay systems.
+- Three-dimensional rendering components.
+- Vehicle models and physics.
+- Character and animation systems.
+- World and environmental systems.
+- User interfaces.
+- Game economy.
+- Backend adapters.
+- Platform bridge contracts.
+- Persistence services.
+- Networking services.
+- Development adapters.
+- Configuration.
+- Tests.
+
+Also provide:
+
+`TRC_PLATFORM_INTEGRATION.md`
+
+This document must explain exactly how Cursor should integrate the game.
+
+Include:
+
+1. Component entry point.
+2. Required dependencies.
+3. Required environment variables.
+4. Expected platform bridge interfaces.
+5. Authentication handover.
+6. Wallet integration boundaries.
+7. Gifting integration.
+8. Career persistence integration.
+9. Leaderboard integration.
+10. Competition integration.
+11. Spectator integration.
+12. Advertising integration.
+13. Route-mounting instructions.
+14. Styling isolation requirements.
+15. Development and testing instructions.
+16. Production integration checklist.
+17. Known limitations and outstanding dependencies.
+
+Also include a dependency manifest and any required database/API contract documentation.
+
+Do not invent the TRC production endpoint URLs, database table names, secret keys or authentication formats. Document the required contracts and allow Cursor to map them to the existing implementation.
+
+## 11. INTEGRATION ACCEPTANCE TEST
+
+Before delivery, verify that the game can be mounted inside a separate React host component.
+
+Test that:
+
+- The game mounts successfully.
+- The game renders its complete 3D environment.
+- The game responds to player controls.
+- The game resizes with the host.
+- The game does not overwrite host styles.
+- The game does not require a second login.
+- The game can receive a host player identity.
+- The game can use local development adapters.
+- The game can be unmounted without leaving rendering loops.
+- The game can be mounted again.
+- Its local career save remains available.
+- Platform services can be substituted through the bridge without rewriting the gameplay.
+
+Do not claim actual TRC integration has been completed before Cursor connects and tests the production services.
+
+## 12. FINAL HANDOVER RULE
+
+The final result must be a complete, separately identifiable, self-contained TRC Danfo game module that is ready for integration into the existing TRC platform.
+
+Google AI Studio must build the game.
+
+Cursor must integrate the game.
+
+TRC remains the platform authority.
+
+Do not reverse these responsibilities.
+
+**The user must not need to return to Cursor to ask it to finish building the game itself.**
+
+Deliver the full game source, the complete systems, the assets, the interfaces, the testing evidence and the integration documentation.
+
+The goal is a finished TRC Danfo game that Cursor can integrate into the existing TRC platform, not another independent application that must be redesigned or rebuilt.
+
+
+
+
+
+
+
+
+
+# TRC DANFO — GENIE 4 INTERACTIVE WORLD GENERATION
+
+Generate an exceptionally realistic, continuously explorable 3D simulation of Lagos, Nigeria, centred on authentic commercial danfo transportation.
+
+This must be an immersive interactive world, not a static image or conventional cinematic video.
+
+## ENVIRONMENT
+
+Create a highly detailed Lagos mainland environment inspired by Ojota, Maryland, Anthony and Ikorodu Road.
+
+Include authentic:
+- Nigerian roads and junctions.
+- Lagos commercial buildings.
+- Roadside shops and markets.
+- Yellow Danfo buses.
+- White Korope minibuses.
+- Keke Napep.
+- Commercial vehicles and motorcycles.
+- Pedestrians and roadside traders.
+- Realistic Nigerian street furniture.
+- Traffic lights and road signs.
+- Bus stops and transport parks.
+
+## CENTRAL VEHICLE
+
+Create a meticulously detailed traditional Lagos yellow Danfo.
+
+It must have authentic yellow and black bodywork, realistic wheels, working doors, mirrors, glass, headlights and visible interior seating.
+
+The vehicle must have convincing mass, suspension and movement.
+
+## HUMAN CHARACTERS
+
+Populate the world with realistic Nigerian people.
+
+Include actual drivers, conductors, passengers, traders and pedestrians.
+
+Their movements must be natural and varied.
+
+Conductors should call destinations in natural Lagos Pidgin and Nigerian English.
+
+Passengers should approach vehicles, board, sit and leave naturally.
+
+## INTERACTIVE DRIVING
+
+Start the player behind a parked Danfo at a busy Lagos bus stop.
+
+Allow the world to respond as the vehicle moves.
+
+Include:
+- Realistic acceleration and braking.
+- Vehicle movement through traffic.
+- Natural camera following.
+- Roadside passenger interactions.
+- Other moving vehicles.
+- Traffic congestion.
+- Horns and road ambience.
+- First-person and third-person viewpoints where supported.
+
+## WORLD EVENTS
+
+Allow natural-language scene changes during exploration.
+
+Support:
+- Daytime to twilight and night.
+- Heavy Lagos rain.
+- Wet-road conditions.
+- Traffic congestion.
+- Passenger boarding.
+- Bus stop activity.
+- Vehicle breakdowns.
+- Changing traffic density.
+- Waterfront and bridge exploration.
+
+## AUDIO
+
+Generate authentic environmental sounds.
+
+Include Danfo engines, horns, road noise, passengers, conductors, market activity and natural Lagos street conversations.
+
+## VISUAL QUALITY
+
+Use realistic materials, natural lighting, detailed geometry, convincing characters and believable environmental depth.
+
+No cartoon aesthetics, flat illustrations, toy vehicles or generic artificial city designs.
+
+Preserve the identity of the same Danfo, surrounding environment and characters as the world evolves.
+
+The objective is to experience an interactive, realistic Lagos Danfo journey.
+
+
+
+
+
+
+
+
+
+
+# TRC DANFO
+## MASTER GAME DEVELOPMENT AND TECHNICAL SPECIFICATION
+### A fully 3D Lagos commercial transport, driving, business and open-world simulation
+
+---
+
+# 1. PROJECT IDENTITY AND YOUR ROLE
+
+You are acting as the principal game development studio responsible for creating TRC Danfo.
+
+Assume the combined responsibilities of:
+
+- Principal 3D game engineer.
+- Three.js and WebGL graphics engineer.
+- Realistic vehicle modelling and physics engineer.
+- 3D character modeller and animation engineer.
+- Open-world environment architect.
+- Traffic and pedestrian AI programmer.
+- Gameplay systems engineer.
+- Simulation and economy architect.
+- Audio and environmental sound designer.
+- Multiplayer systems engineer.
+- UI/UX and game interface designer.
+- Performance and browser optimisation engineer.
+- Quality assurance and testing engineer.
+
+Your assignment is to independently build **TRC DANFO**, a fully playable, immersive commercial transport and urban driving simulation set in Lagos, Nigeria.
+
+This is not a racing game.
+
+This is not a taxi-app simulator.
+
+This is not a transport management dashboard.
+
+This is not a collection of disconnected mini-games.
+
+It is a living Lagos commercial transport simulation in which players become drivers, interact with passengers, employ conductors, navigate Nigerian roads, operate commercial vehicles, encounter unpredictable situations, earn money, maintain their vehicles and gradually build transport businesses.
+
+The player must feel that they are physically present inside a living Lagos world.
+
+The target is a high-quality, realistic 3D driving and life-simulation experience with the freedom and environmental interaction of modern open-world driving games.
+
+**BUILD THE ACTUAL GAME, NOT A PRESENTATION OF THE GAME.**
+
+Every major gameplay system must have real implementation logic, and every important visual object must exist as a genuine 3D object.
+
+Do not replace difficult mechanics with decorative interfaces, fake statistics, screenshots, animations without gameplay logic or buttons that do nothing.
+
+## 1.1 Primary development objective
+
+Develop the complete product architecture, then deliver an integrated playable foundation.
+
+The entire scope in this document is mandatory product direction. Do not silently discard features because they are complicated.
+
+Internally organise the work into manageable development stages, but preserve the complete architecture and feature roadmap from the beginning.
+
+Create and continuously maintain:
+
+- PROJECT_MASTER_PLAN.md
+- BUILD_STATUS.md
+- GAME_SYSTEMS.md
+- TECHNICAL_ARCHITECTURE.md
+- ASSET_MANIFEST.md
+- TEST_REPORT.md
+- KNOWN_LIMITATIONS.md
+
+Every document must reflect the actual implementation, not promises.
+
+## 1.2 Development autonomy
+
+You must create the required assets, scenes, code, animations, materials, world objects, interfaces and systems yourself.
+
+The user is not supplying:
+
+- 3D characters.
+- 3D vehicles.
+- Character animation files.
+- Vehicle models.
+- Stadium or building models.
+- Textures.
+- Sound effects.
+- Environment models.
+- Blender files.
+- Mixamo files.
+- Pre-existing game assets.
+
+Do not stop and ask the user to download or upload these materials.
+
+Build an autonomous asset-production workflow using your available code generation, geometry construction and supported generation capabilities.
+
+Where the available tools cannot produce a requested quality level, document the actual limitation honestly. Never pretend that a temporary placeholder is a completed realistic asset.
+
+---
+
+# 2. GOOGLE AI STUDIO TECHNICAL FOUNDATION
+
+## 2.1 Target platform
+
+Build this as a full-screen, browser-based 3D game that runs inside Google AI Studio's live preview.
+
+The architecture must also allow the application to be downloaded, developed outside AI Studio, deployed independently and integrated into the larger TRC platform.
+
+The application must not be a conventional website with an animated background.
+
+The actual gameplay must be rendered in a real-time 3D environment.
+
+## 2.2 Required technology
+
+Use the following technology architecture:
+
+**Frontend**
+- React.
+- TypeScript.
+- Three.js.
+- React Three Fiber.
+- Drei where useful.
+- A dedicated game-state management architecture.
+- Responsive HTML/CSS interface overlays.
+
+**3D engine**
+- Three.js WebGL rendering.
+- Physically based materials.
+- Real 3D meshes.
+- Dynamic shadows and lighting.
+- Real 3D camera systems.
+- Animation systems and skeletal rigs.
+- Spatial audio.
+
+**Physics**
+- Rapier 3D physics through a compatible Three.js integration.
+- Rigid bodies.
+- Collision shapes.
+- Vehicle suspension and wheel-contact calculations.
+- Character collision and movement.
+- Environmental interaction.
+
+**Backend**
+- Google AI Studio's Node.js server runtime.
+- Modular API endpoints.
+- WebSocket or an appropriate real-time transport for future connected gameplay.
+- Secure server-side secrets.
+- A replaceable backend adapter.
+
+**Persistence**
+- IndexedDB for local career saves and structured local game data.
+- A backend-ready persistence interface for TRC account integration.
+- Save versioning and migrations.
+
+Install and configure compatible npm packages as necessary.
+
+Prefer established, maintainable libraries over writing unnecessarily complicated systems from scratch.
+
+Do not put the entire game inside one React component or one enormous TypeScript file.
+
+## 2.3 Important separation of responsibilities
+
+Separate the following:
+
+1. Game rendering.
+2. Vehicle physics.
+3. World simulation.
+4. Character behaviour.
+5. Economy and transactions.
+6. User interfaces.
+7. Persistence.
+8. Networking.
+9. External integrations.
+
+The 3D canvas should be responsible for the actual world.
+
+HTML and CSS should provide the HUD, menus, settings, maps, inventory and other interfaces.
+
+HTML overlays must not replace 3D gameplay.
+
+## 2.4 Rendering requirements
+
+Build a scalable rendering system that supports:
+
+- High-quality desktop rendering.
+- Responsive browser presentation.
+- Keyboard and mouse controls.
+- Game controller support where feasible.
+- Mobile touch controls.
+- Adjustable graphics quality.
+- Render resolution scaling.
+- Dynamic level of detail.
+- Efficient shadow and lighting management.
+
+The game must remain usable on ordinary consumer hardware.
+
+Provide a quality setting that can adjust shadow quality, crowd density, traffic density, reflection quality, draw distance and other demanding visual features.
+
+---
+
+# PART A — VISUAL IDENTITY AND 3D ASSET PRODUCTION
+
+# 3. NON-NEGOTIABLE 3D REQUIREMENTS
+
+The game must be genuinely three-dimensional.
+
+Use:
+
+- Actual 3D meshes.
+- Real materials.
+- Physically based rendering.
+- Real 3D humanoid characters.
+- Skeletal animation.
+- Collision bodies.
+- Physical vehicle components.
+- Dynamic lighting.
+- Environmental shadows.
+- Three-dimensional buildings.
+- Three-dimensional roads and bridges.
+- Actual water surfaces.
+- Physical environmental objects.
+
+Do not substitute:
+
+- SVG illustrations.
+- Flat character pictures.
+- 2D human cutouts.
+- Static vehicle photographs.
+- Sprite-based human characters.
+- Pre-rendered gameplay videos.
+- Flat illustrated backgrounds.
+- Fake perspective effects.
+- A 2D game disguised as a 3D game.
+
+Do not use generated flat pictures as substitutes for 3D models.
+
+The HUD may be conventional web UI, but the world itself must be real-time 3D.
+
+Avoid primitive cubes, capsules and spheres as the final representations of major vehicles, buildings and people.
+
+Temporary geometry may be used during internal development, but it must be replaced or explicitly identified as unfinished before the relevant feature can be declared complete.
+
+# 4. REALISM AND VISUAL QUALITY
+
+The primary visual direction is realistic, detailed Nigerian urban life.
+
+Aim for a convincing contemporary driving simulation.
+
+Use:
+
+- Accurate proportions.
+- Detailed vehicle bodywork.
+- Realistic road surfaces.
+- Proper vehicle interiors.
+- Natural environmental lighting.
+- Convincing building materials.
+- Realistic water.
+- Natural vegetation.
+- Properly modelled pedestrians.
+- Detailed clothing and accessories.
+- Realistic character proportions.
+- Natural movement.
+- Realistic vehicle shadows and reflections.
+
+The game must not resemble a generic AI-generated driving demo.
+
+Avoid:
+
+- Toy-like vehicles.
+- Oversized human heads.
+- Disproportionate bodies.
+- Cartoonish characters.
+- Repetitive identical buildings.
+- Glossy plastic-looking environments.
+- Excessive glow effects.
+- Generic futuristic Lagos environments.
+- Random decorative geometry.
+
+Use Nigerian visual references in architecture, signage, public transportation, clothing, roadside activity and environmental details.
+
+# 5. AUTONOMOUS 3D ASSET CREATION
+
+Create a reusable internal asset-production system.
+
+The system should produce:
+
+- Vehicle meshes.
+- Human character meshes.
+- Building meshes.
+- Road infrastructure.
+- Street furniture.
+- Vegetation.
+- Bridge structures.
+- Boats and canoes.
+- Billboard structures.
+- Fuel stations.
+- Mechanical workshops.
+- Transport parks.
+- Interior environments.
+
+Use custom geometry generation and carefully constructed meshes where needed.
+
+Create high-quality procedural materials, including:
+
+- Painted metal.
+- Rubber.
+- Glass.
+- Fabric.
+- Concrete.
+- Asphalt.
+- Wood.
+- Plastic.
+- Skin.
+- Water.
+- Weathered building surfaces.
+
+Use realistic roughness, metallic values, surface variation, normal information and lighting.
+
+Create reusable geometry and material libraries.
+
+Avoid generating a separate unrelated model for every repeated object. Use a consistent asset system with controlled variations.
+
+For characters, use proper body topology, articulated joints, appropriate mesh deformation and realistic proportions. Do not build a human character from a handful of primitive shapes and call it realistic.
+
+The game must be designed so that higher-quality 3D assets can be substituted later without rebuilding the gameplay logic.
+
+Maintain an asset manifest documenting each important model and its actual completion status.
+
+---
+
+# PART B — THE LAGOS WORLD
+
+# 6. A LIVING LAGOS ENVIRONMENT
+
+Build a recognisable Lagos urban environment.
+
+The world must include both mainland and island districts.
+
+Create:
+
+- Residential neighbourhoods.
+- Commercial areas.
+- Office districts.
+- Busy markets.
+- Main roads.
+- Smaller streets.
+- Junctions.
+- Intersections.
+- Bus stops.
+- Transport parks.
+- Passenger collection points.
+- Fuel stations.
+- Mechanics.
+- Shops.
+- Street traders.
+- Commercial buildings.
+- Residential buildings.
+- Pedestrian areas.
+- Traffic infrastructure.
+- Drainage channels.
+- Streetlights.
+- Road signs.
+- Roadside advertisements.
+- Electrical infrastructure.
+- Waterways and lagoon environments.
+
+The world must feel like a coherent city with a functioning road system.
+
+Do not construct a collection of disconnected road scenes.
+
+## 6.1 Connected road network
+
+Create an underlying road graph.
+
+The graph must support:
+
+- Vehicle navigation.
+- Passenger destinations.
+- Route selection.
+- Traffic AI.
+- Route recommendations.
+- Road restrictions.
+- Alternative routes.
+- Congestion.
+- Road closures.
+- Pathfinding.
+- Traffic incident management.
+- Navigation instructions.
+- Estimated journey times.
+
+The player must physically drive through connected streets.
+
+Do not replace driving with destination-selection menus.
+
+## 6.2 Geographical authenticity
+
+Use geographically informed Lagos references.
+
+Where practical, represent real locations and relationships accurately.
+
+Where exact mapping information is unavailable, use believable approximations and document them.
+
+Do not claim that invented road alignments or buildings are geographically exact.
+
+## 6.3 Initial playable district
+
+Build an initial substantial connected mainland environment inspired by:
+
+- Ojota.
+- Maryland.
+- Anthony.
+- Ikorodu Road.
+- Yaba and surrounding mainland areas.
+
+The environment must be designed for expansion into other Lagos districts and the Island.
+
+The first playable district must offer actual road exploration and multiple routes.
+
+---
+
+# 7. THIRD MAINLAND BRIDGE
+
+Third Mainland Bridge must be a major recognisable 3D landmark.
+
+Do not use a generic bridge model.
+
+Create:
+
+- A long elevated road.
+- Distinctive bridge proportions.
+- Appropriate structural supports.
+- Road barriers.
+- Railings.
+- Lane markings.
+- Roadside structures.
+- Surrounding Lagos Lagoon.
+- Water on both sides where geographically appropriate.
+- Canoes and boats.
+- Distant mainland and island skylines.
+- Traffic in both directions.
+- Natural atmospheric depth.
+
+The structure must have a convincing relationship with the water and surrounding Lagos geography.
+
+Support:
+
+- Daytime.
+- Sunset.
+- Twilight.
+- Night.
+- Rain.
+- Wet road reflections.
+- Water reflections.
+- Headlight illumination.
+
+Traffic must move along the bridge as part of the same connected road network.
+
+# 8. CARTER BRIDGE
+
+Carter Bridge must have its own identifiable structural design and location.
+
+Do not copy the Third Mainland Bridge model and change its name.
+
+Give Carter Bridge:
+
+- Its own bridge geometry.
+- Different proportions.
+- Distinct structural elements.
+- A suitable waterfront environment.
+- Surrounding urban buildings.
+- Roads and traffic.
+- Its own visual identity.
+
+Both bridges must be separate locations in the road network.
+
+# 9. ROUTE SYSTEM
+
+Routes must present meaningful choices.
+
+A route may be:
+
+- Faster but heavily congested.
+- Shorter but rougher.
+- Longer but more reliable.
+- Less congested but exposed to hazards.
+- A shortcut through smaller streets.
+- A route affected by traffic restrictions.
+- A route affected by temporary closures.
+- A route subject to enforcement.
+
+Provide GPS-style navigation.
+
+Display:
+
+- Current location.
+- Destination.
+- Street names where available.
+- Junction instructions.
+- Estimated journey duration.
+- Alternative routes.
+- Traffic conditions.
+- Road restrictions.
+- Important warnings.
+
+The navigation system must be connected to the actual road graph.
+
+A conductor's route advice must reflect actual conditions, not random dialogue.
+
+---
+
+# PART C — VEHICLES AND DRIVING
+
+# 10. VEHICLE CLASSES
+
+Build a modular system supporting different Lagos commercial vehicles.
+
+The initial classes are:
+
+1. Keke Napep.
+2. White Korope.
+3. Yellow Danfo.
+4. Larger commercial passenger buses.
+
+These vehicles must have distinctly different models, dimensions, interior layouts, capacities, handling, operating costs and road restrictions.
+
+Do not reuse one generic vehicle model with different colours.
+
+# 11. KEKE NAPEP
+
+Keke Napep is the entry-level career vehicle.
+
+Create an authentic three-wheeled commercial passenger vehicle.
+
+It must have:
+
+- Three properly positioned wheels.
+- Detailed bodywork.
+- Driver position.
+- Passenger seating.
+- Appropriate roof and side protection.
+- Functional lighting.
+- A recognisable Lagos Keke appearance.
+- Realistic dimensions.
+- A believable interior.
+
+Keke must have its own physics and handling.
+
+It should be suitable for smaller streets and appropriate passenger journeys.
+
+It does not require a conductor.
+
+# 12. WHITE KOROPE
+
+Create a recognisable white commercial Korope minibus.
+
+Its approximate passenger capacity is seven.
+
+It must have:
+
+- White bodywork.
+- Proper minibus proportions.
+- Realistic seating.
+- Driver cockpit.
+- Functional doors.
+- Windows.
+- Wheels.
+- Mirrors.
+- Lights.
+- Detailed interior.
+
+It does not require a conductor.
+
+It can operate on applicable Island routes, including restricted routes where yellow Danfo vehicles are prohibited.
+
+Keep its handling and economics separate from the Danfo.
+
+# 13. YELLOW DANFO
+
+The yellow Danfo must be a major vehicle in the game.
+
+It must have:
+
+- Recognisable yellow exterior.
+- Traditional black body stripes.
+- Authentic minibus proportions.
+- Realistic windows.
+- Sliding passenger doors.
+- Detailed tyres and wheels.
+- Headlights and indicators.
+- Mirrors.
+- Wipers.
+- Driver cockpit.
+- Dashboard.
+- Steering wheel.
+- Passenger seats.
+- Internal body details.
+- Appropriate wear and tear.
+
+The Danfo must not look like a generic modern school bus.
+
+Give it its own passenger capacity, handling, seating arrangement, maintenance requirements and operating economics.
+
+It requires a conductor.
+
+**Important road restriction:** Yellow Danfo vehicles must be prohibited from the restricted Island roads and routes defined in the game's road-rule data.
+
+Do not implement this as a warning alone.
+
+The actual road and route simulation must enforce the restriction, including detection, violations and enforcement consequences.
+
+# 14. REALISTIC VEHICLE PHYSICS
+
+Implement functioning vehicle physics.
+
+Include:
+
+- Acceleration.
+- Braking.
+- Steering.
+- Speed-dependent steering sensitivity.
+- Reverse.
+- Gear changes.
+- Handbrake.
+- Vehicle mass.
+- Inertia.
+- Suspension.
+- Wheel rotation.
+- Wheel contact.
+- Road traction.
+- Collision detection.
+- Collision response.
+- Vehicle stability.
+- Engine behaviour.
+- Fuel consumption.
+- Fuel gauge.
+- Vehicle damage.
+- Mechanical wear.
+- Brake lights.
+- Reverse lights.
+- Indicators.
+- Headlights.
+- Horn.
+- Windshield wipers.
+
+The vehicle must feel physically present.
+
+The suspension should respond to uneven roads and potholes.
+
+The body should react to acceleration, braking, turning and collisions.
+
+Different vehicle classes must drive differently.
+
+Do not implement vehicle movement as simple forward-and-back translation.
+
+# 15. VEHICLE CAMERA SYSTEM
+
+Create:
+
+- Third-person chase camera.
+- First-person cockpit camera.
+- Interior passenger camera.
+- External inspection camera.
+
+Camera transitions must be smooth.
+
+The player should be able to inspect the exterior of an owned vehicle.
+
+The cockpit must show the relevant dashboard, steering wheel, mirrors and driving environment.
+
+Camera controls must not interfere with vehicle control.
+
+# 16. INPUT SYSTEM
+
+Support:
+
+- Keyboard.
+- Mouse.
+- Game controllers where practical.
+- Mobile touch controls.
+
+Make controls configurable.
+
+Do not hardwire all movement and driving functions to one device.
+
+Create separate input mappings for driving, walking, interacting, menus and camera controls.
+
+---
+
+# PART D — HUMAN CHARACTERS AND INTERACTIONS
+
+# 17. REAL 3D HUMAN CHARACTERS
+
+Human characters are central to the simulation.
+
+Create a proper humanoid character system.
+
+The world must contain:
+
+- Male and female drivers.
+- Male and female passengers.
+- Conductors.
+- Students.
+- Office workers.
+- Traders.
+- Market customers.
+- Artisans.
+- Street vendors.
+- Agbero.
+- Mechanics.
+- Police officers.
+- Traffic officials.
+- Other Lagos residents.
+
+Use distinctive Nigerian and Lagos-inspired appearance, clothing and body language.
+
+Characters must have:
+
+- Natural body proportions.
+- Differing facial appearances.
+- Appropriate skin materials.
+- Realistic clothing.
+- Hair.
+- Accessories.
+- Properly modelled hands and feet.
+- Skeletal rigs.
+- Movement animations.
+- Interaction animations.
+
+Do not populate Lagos with static mannequins.
+
+Do not use identical characters with different shirt colours.
+
+Create controlled character variation.
+
+# 18. DRIVER CUSTOMISATION
+
+Before starting a career, provide a driver customisation system.
+
+Allow:
+
+- Male and female character options.
+- Different faces.
+- Different body builds.
+- Hairstyle choices.
+- Facial hair where appropriate.
+- Skin-tone variation.
+- Clothing options.
+- Footwear.
+- Accessories.
+- Idle gestures.
+
+The selected driver must become the actual player character.
+
+It must appear in the vehicle and the external world.
+
+Do not build a character-selection screen that has no relationship with the game world.
+
+# 19. DRIVER ANIMATIONS
+
+Build a skeletal animation and character-controller architecture.
+
+The driver must visibly occupy the driver's seat.
+
+Required actions:
+
+- Standing idle.
+- Walking.
+- Running.
+- Entering a vehicle.
+- Exiting a vehicle.
+- Seated idle.
+- Driving idle.
+- Steering.
+- Gear changing.
+- Checking mirrors.
+- Looking around.
+- Talking.
+- Gesturing.
+- Honking.
+- Reacting to hazards.
+- Exiting after a breakdown.
+
+Use procedural rig control or inverse kinematics where appropriate.
+
+Hands must align with the steering wheel.
+
+The character's body must align correctly with the seat and vehicle dimensions.
+
+The driver must not float, disappear or pass through the vehicle when camera angles change.
+
+Build animation state machines that connect character actions to actual gameplay events.
+
+# 20. CONDUCTOR SYSTEM
+
+The conductor is a functional gameplay character.
+
+A Danfo conductor must be able to:
+
+- Call out passenger destinations.
+- Signal passengers.
+- Coordinate boarding.
+- Help passengers find seats.
+- Collect fares.
+- Count money.
+- Resolve fare disputes.
+- Advise on routes.
+- Suggest shortcuts.
+- Negotiate Agbero levies.
+- Handle fuel errands.
+- Assist with mechanical problems.
+- Warn the driver about suspicious passengers.
+- React to robberies and dangerous encounters.
+- Help resolve passenger conflicts.
+
+Conductors must have individual personalities and behavioural variation.
+
+Their clothing should reflect realistic Lagos conductor fashion:
+
+- Polo shirts.
+- T-shirts.
+- Casual shirts.
+- Jeans.
+- Trousers.
+- Shorts where appropriate.
+- Sandals.
+- Trainers.
+- Caps.
+- Everyday accessories.
+
+Do not dress them in suits, ties or generic corporate uniforms.
+
+Conductors must have their own animation state machine and decision logic.
+
+Their behaviour must respond to the current situation.
+
+# 21. PASSENGER AI
+
+Passengers must behave like real people in the simulation.
+
+They must be able to:
+
+1. Appear at appropriate locations.
+2. Wait at bus stops.
+3. Signal passing vehicles.
+4. Indicate or announce their destination.
+5. Approach a suitable vehicle.
+6. Board.
+7. Find available seats.
+8. Pay fares.
+9. React to delays.
+10. React to driving behaviour.
+11. Participate in passenger conversations.
+12. Alight at their destination.
+13. Walk away naturally.
+
+Passenger boarding must use actual movement and vehicle-entry interactions.
+
+Do not teleport passengers into seats as the normal gameplay presentation.
+
+Respect:
+
+- Vehicle capacity.
+- Seating position.
+- Boarding order.
+- Door availability.
+- Destination.
+- Passenger compatibility with vehicle class.
+
+Passengers should not overlap or pass through vehicles.
+
+# 22. CHARACTER ANIMATION MANIFEST
+
+Build an internal animation manifest that identifies each action and its implementation.
+
+Separate:
+
+- Fully animated actions.
+- Procedural IK actions.
+- Partially implemented actions.
+- Temporary animation placeholders.
+
+Ensure the architecture can accept improved models and animations later without rewriting the gameplay systems.
+
+Do not make gameplay logic dependent on external animation filenames or specific character models.
+
+---
+
+# PART E — CAREER AND COMMERCIAL TRANSPORT
+
+# 23. CAREER MODE
+
+Career mode is a commercial transport business progression experience.
+
+Each new career must begin with equal starting capital.
+
+That capital is sufficient only to purchase an entry-level Keke Napep.
+
+**The player must purchase the Keke. Do not give them a free vehicle.**
+
+After purchasing the vehicle, the player begins working, collecting passengers and earning money.
+
+The career progression should allow the player to:
+
+- Earn transport income.
+- Pay operating expenses.
+- Maintain their vehicle.
+- Build savings.
+- Purchase more suitable vehicles.
+- Upgrade their operation.
+- Operate different routes.
+- Grow their transport business.
+
+Progression must be connected to actual game activity.
+
+# 24. PASSENGER DEMAND
+
+Build a passenger demand system influenced by:
+
+- Location.
+- Time of day.
+- Day.
+- Season.
+- Weather.
+- Traffic.
+- Destination.
+- Passenger type.
+- Road conditions.
+- Commercial activity.
+- Nearby transport services.
+
+Demand must vary by location and time.
+
+A commercial area during working hours should not behave identically to a quiet residential street late at night.
+
+# 25. FARES AND TRANSPORT REVENUE
+
+Support configurable fare rules.
+
+Passengers should offer, negotiate or pay applicable fares.
+
+Allow conductor-assisted fare collection.
+
+Maintain a distinction between:
+
+- Gross revenue.
+- Operating expenses.
+- Current-day takings.
+- Current-day cash.
+- Banked savings.
+- Net profit.
+- Historical career earnings.
+
+Provide an understandable financial ledger.
+
+Every successful fare must be recorded by the economy service, not by a character animation.
+
+# 26. ROUTE ADVICE
+
+The driver should receive contextual route advice through the navigation system and conductor.
+
+Advice should respond to:
+
+- Traffic.
+- Congestion.
+- Shortcuts.
+- Road closures.
+- Road restrictions.
+- Traffic incidents.
+- Estimated journey time.
+- Road hazards.
+- Possible risks.
+
+Conductor advice must be connected to the actual road graph and world simulation.
+
+---
+
+# PART F — WORLD CLOCK AND WEATHER
+
+# 27. CONTINUOUS DAY AND NIGHT
+
+Create a continuous shared accelerated world clock.
+
+The lighting system must have distinct daytime, twilight and nighttime conditions.
+
+Do not create three disconnected levels.
+
+## 27.1 Daytime
+
+Use natural daylight.
+
+Display:
+
+- Clearly visible roads.
+- Natural building shadows.
+- Vehicles.
+- Pedestrians.
+- Vegetation.
+- Water.
+- Environmental details.
+
+Sunlight and shadows must change as time advances.
+
+## 27.2 Twilight and evening
+
+Twilight must occur approximately between 5:30 PM and 7:00 PM.
+
+Do not represent it as normal daylight with a darker filter.
+
+Create an actual transitional lighting system.
+
+Use:
+
+- Blue-grey ambient light.
+- Changing sunset colours.
+- Gradually decreasing natural light.
+- Streetlights activating progressively.
+- Headlights becoming more prominent.
+- Illuminated billboards.
+- Illuminated commercial buildings.
+- Changing reflections.
+- Different passenger behaviour.
+- Changes in traffic density.
+
+Twilight must look unmistakably different from both daytime and full night.
+
+## 27.3 Night
+
+Night must look like night.
+
+Use:
+
+- Functional headlights.
+- Brake lights.
+- Taillights.
+- Streetlights.
+- Illuminated billboards.
+- Commercial building lighting.
+- Darker unlit roads.
+- Realistic headlight illumination.
+- Reduced visibility.
+- Night traffic patterns.
+- Appropriate passenger demand.
+
+All environmental lights must be connected to the shared clock.
+
+The transition from day through twilight and night must be continuous.
+
+# 28. INDEPENDENT WEATHER SYSTEM
+
+Weather must be independent of the world clock.
+
+Support:
+
+- Clear skies.
+- Clouds.
+- Rain.
+- Varying rain intensity.
+- Changing environmental conditions.
+- Wet-road conditions.
+- Puddles.
+- Water accumulation.
+- Flooding where appropriate.
+
+Weather must affect actual gameplay.
+
+During rain:
+
+- Visibility decreases.
+- Road traction changes.
+- Braking distance changes.
+- Vehicles respond to wet surfaces.
+- Windscreen wipers operate.
+- Water accumulates appropriately.
+- Road reflections change.
+- Flooded routes may become less suitable.
+
+Rain must not simply appear as particles over a dry road.
+
+Weather rendering must be appropriate to daytime, twilight and night.
+
+---
+
+# PART G — TRAFFIC AND LAGOS ROAD CULTURE
+
+# 29. AI VEHICLE TRAFFIC
+
+Create a functioning traffic simulation.
+
+Other vehicles must navigate the road network.
+
+They must not simply move randomly.
+
+Support:
+
+- Multiple vehicle types.
+- Lane following.
+- Junction handling.
+- Turning.
+- Merging.
+- Safe following distance.
+- Overtaking where appropriate.
+- Traffic signals.
+- Stop lines.
+- Congestion.
+- Honking.
+- Roadside stopping.
+- Vehicle breakdowns.
+- Accidents and incidents.
+- Pedestrian awareness.
+- Road-condition responses.
+
+Traffic must respond to:
+
+- Location.
+- Time.
+- Weather.
+- Traffic density.
+- Road restrictions.
+- Incidents.
+- Road closures.
+
+A road at 9 AM must be capable of behaving differently from the same road at 11 PM.
+
+# 30. LAGOS TRAFFIC BEHAVIOUR
+
+Give traffic an appropriate local character.
+
+Use believable Nigerian traffic conventions.
+
+Include:
+
+- Commercial passenger buses.
+- Private cars.
+- Keke vehicles.
+- Motorcycles.
+- BRT buses.
+- Delivery vehicles.
+- Trucks.
+- Pedestrians.
+
+Nigeria uses right-side traffic. Model road direction, vehicle positions, junctions and overtaking accordingly.
+
+Do not create traffic that follows unrealistic or inconsistent driving conventions.
+
+# 31. TRAFFIC ENFORCEMENT
+
+Create enforcement systems for:
+
+- Road and vehicle restrictions.
+- BRT restrictions where applicable.
+- Yellow Danfo restricted routes.
+- Illegal stopping.
+- Traffic violations.
+- Fines.
+- Vehicle detention.
+- Impoundment.
+- Police interactions.
+- Traffic officials.
+
+The yellow Danfo Island restriction must be implemented at the route and vehicle simulation level.
+
+If a restricted vehicle attempts to enter a prohibited route, recognise the violation and respond appropriately.
+
+Do not rely on a text warning alone.
+
+# 32. AGBERO AND TRANSPORT LEVIES
+
+Agbero interactions are part of the Lagos transport experience.
+
+Build proper interactions involving the driver and conductor.
+
+Support:
+
+- Levy requests.
+- Negotiations.
+- Payment.
+- Disputes.
+- Refusal.
+- Contextual consequences.
+- Configurable levy amounts.
+- Transaction records.
+
+The conductor may negotiate or communicate with Agbero.
+
+The driver may respond when necessary.
+
+Do not implement Agbero as an arbitrary button that deducts random money.
+
+---
+
+# PART H — GROUP PASSENGERS AND DANGEROUS ENCOUNTERS
+
+# 33. PASSENGER GROUP PICKUPS
+
+Allow passenger groups to signal a vehicle.
+
+For example, four or five men may approach together.
+
+A group pickup is an all-or-nothing interaction.
+
+The driver cannot accept one or two members and abandon the rest of the group.
+
+The system must evaluate:
+
+- Number of passengers.
+- Available capacity.
+- Vehicle suitability.
+- Destination.
+- Offered fare.
+- Route suitability.
+
+The group communicates its destination and fare offer.
+
+The driver decides whether to accept or decline.
+
+# 34. CONTEXTUAL ENCOUNTER RISK
+
+Some groups may offer unusually generous fares.
+
+This may create suspicion, but high fares must not automatically mean criminal activity.
+
+Build a contextual encounter-risk system influenced by:
+
+- Time.
+- Location.
+- Lighting.
+- Visibility.
+- Group size.
+- Behaviour.
+- Offered fare relative to a plausible journey.
+- Environmental conditions.
+- Other relevant circumstances.
+
+The player should learn to recognise risk through experience.
+
+# 35. ROBBERY EVENT
+
+Build an interactive robbery encounter.
+
+The event should follow a meaningful sequence:
+
+1. A passenger group appears.
+2. The group signals a vehicle.
+3. The group provides a destination.
+4. The group makes a fare offer.
+5. The driver accepts or declines.
+6. If accepted, the whole group boards.
+7. The journey begins.
+8. A robbery may trigger according to encounter logic.
+9. The driver and conductor receive appropriate response options.
+10. The event resolves.
+11. The financial system records the consequences.
+
+Not every suspicious passenger group must result in robbery.
+
+Use non-graphic threat and robbery presentation.
+
+The objective is tension, decision-making and meaningful gameplay consequences, not graphic violence.
+
+The conductor should be able to warn the driver and respond appropriately.
+
+# 36. STRICT ROBBERY ACCOUNTING
+
+This is a non-negotiable economic rule.
+
+Robbery can affect only the driver's accumulated takings for the current day up to that point.
+
+It must never erase:
+
+- Previous career earnings.
+- Historical profit.
+- Banked savings.
+- Long-term financial progress.
+
+Maintain separate balances for:
+
+- Current-day gross takings.
+- Current-day operating expenses.
+- Current-day cash.
+- Money banked.
+- Historical career earnings.
+- Career profit.
+- Financial history.
+
+A robbery can deduct from the applicable current-day cash balance only.
+
+The economy service must enforce this rule.
+
+An animation or visual event must never directly alter a financial balance.
+
+---
+
+# PART I — FUEL, REPAIRS AND VEHICLE OWNERSHIP
+
+# 37. FUEL STATIONS
+
+Create seven distinct fictional fuel-station brands:
+
+1. Nigerian Oil — cheapest.
+2. TRC Filling Station — second cheapest.
+3. MetroFuel.
+4. PrimePetro.
+5. Crest Energy.
+6. BlueFlame Fuels.
+7. Summit Petroleum.
+
+Each should have distinct signage, materials, building design and visual identity.
+
+Create actual 3D stations within the Lagos environment.
+
+Allow the player to:
+
+- Navigate to the station.
+- Park appropriately.
+- Refuel.
+- View fuel prices.
+- Select a quantity.
+- Pay.
+- See the new fuel level.
+- Review the transaction.
+
+Fuel prices must be configurable.
+
+Fuel consumption must affect vehicle range and operating expenses.
+
+# 38. FUEL SCARCITY
+
+Support dynamic fuel scarcity.
+
+When scarcity occurs:
+
+- Station supplies may decrease.
+- Station availability may vary.
+- Fuel prices may change according to configured rules.
+- Players may need to consider alternative stations.
+
+Allow a simulated NPC black-market supply system at up to three times the normal price.
+
+This is an NPC game event, not a player-to-player marketplace.
+
+All fuel purchases must go through the game's economy and transaction architecture.
+
+The conductor may be sent on a fuel errand with appropriate cost, time and consequences.
+
+# 39. VEHICLE REPAIRS
+
+Vehicles must experience mechanical wear and damage.
+
+Support:
+
+- Engine problems.
+- Tyre damage.
+- Mechanical faults.
+- Collision damage.
+- Repair requirements.
+- Parts.
+- Mechanic locations.
+- Mechanic quotations.
+- Repair costs.
+- Waiting time.
+- Maintenance history.
+- Vehicle condition.
+
+Repairs must affect operating performance and financial records.
+
+Different mechanics may offer different prices, time and quality.
+
+# 40. GARAGE AND OWNERSHIP
+
+Create a working garage interface.
+
+Allow players to:
+
+- Inspect vehicles.
+- Purchase available vehicles.
+- View vehicle specifications.
+- View capacity.
+- View condition.
+- View maintenance history.
+- Compare operating costs.
+- Manage owned vehicles.
+- Select an active vehicle where applicable.
+
+Vehicle ownership must persist.
+
+Do not provide a free Keke at career start.
+
+---
+
+# PART J — CARGO AND COMMERCIAL CONTRACTS
+
+# 41. CARGO DELIVERY SYSTEM
+
+Create additional commercial work through cargo contracts.
+
+Contracts should contain:
+
+- Collection point.
+- Destination.
+- Cargo description.
+- Suitable vehicle.
+- Guide price.
+- Negotiable offer.
+- Expected delivery time.
+- Route information.
+- Traffic conditions.
+- Weather conditions.
+- Potential fines.
+- Delivery risks.
+- Completion conditions.
+- Payment record.
+
+Allow negotiation against the guide price.
+
+Cargo work must be integrated into the 3D world.
+
+Do not reduce cargo delivery to a static reward list.
+
+The result must depend on the actual journey, road conditions, traffic and relevant gameplay events.
+
+---
+
+# PART K — TRC OUTDOOR ADVERTISING NETWORK
+
+# 42. PHYSICAL 3D BILLBOARD NETWORK
+
+Integrate TRC Outdoor Advertising Network into the actual Lagos world.
+
+Billboards must be physical 3D structures.
+
+They are not floating UI panels.
+
+Support:
+
+- Premium bridge and landmark billboards.
+- Large digital roadside billboards.
+- Standard roadside billboards.
+- Small street advertisements.
+- LED screens.
+- Vehicle-side advertising.
+- Bus-stop advertisements.
+- Night-illuminated billboards.
+
+Every billboard must have:
+
+- Physical geometry.
+- Dimensions.
+- Position.
+- Orientation.
+- Surface.
+- Lighting.
+- Viewing distance.
+- Campaign assignment.
+- Availability.
+- Location identification.
+
+# 43. STATIC AND VIDEO ADVERTISING
+
+Support:
+
+- Static image campaigns.
+- Video campaigns.
+- Scheduled playback.
+- Looping.
+- Multiple creative rotation.
+- Automatic transitions.
+- Fade effects.
+- Scrolling creative formats where appropriate.
+- Campaign start dates.
+- Campaign end dates.
+- Expiration.
+- Night illumination.
+
+Use a real video-texture or equivalent 3D surface-rendering approach for video advertising.
+
+Do not use floating HTML panels as billboards.
+
+Static creative assets may be mapped onto physical 3D surfaces, but must never become replacements for actual world geometry.
+
+# 44. ADVERTISING BOOKING SYSTEM
+
+Prepare an administrative and advertiser-facing system.
+
+The intended process:
+
+1. Select an available billboard.
+2. View its location.
+3. Inspect dimensions.
+4. Check format.
+5. View available dates.
+6. Upload an image or video creative.
+7. Select campaign duration.
+8. Select frequency.
+9. Review price.
+10. Submit campaign.
+11. Monitor campaign delivery.
+
+Support configurable:
+
+- Standard campaigns.
+- Frequent campaigns.
+- Premium placements.
+- Exclusive location campaigns.
+
+Advertising administrators must be able to configure inventory, price, dates and frequency.
+
+# 45. ADVERTISING PERFORMANCE
+
+Support reporting for:
+
+- Estimated impressions.
+- Completed video plays.
+- Billboard location performance.
+- Campaign dates.
+- Frequency.
+- Traffic exposure.
+- Time-of-day performance.
+- Vehicle speed.
+- Road congestion.
+- Billboard visibility.
+- Viewing conditions.
+- Night illumination.
+
+Calculate estimates from actual simulated world conditions where possible.
+
+Do not invent real-world advertising results.
+
+Clearly distinguish simulation estimates from verified backend campaign analytics.
+
+Booking, media hosting, billing and reporting must have clear backend integration boundaries.
+
+Do not claim live advertiser payments or booking services exist without actual integrations.
+
+---
+
+# PART L — CAREER SEASONS AND SOCIAL GAMEPLAY
+
+# 46. CAREER SEASONS
+
+Support solo and private asynchronous career seasons.
+
+Each career should track meaningful progress over a configurable season.
+
+The shared accelerated clock should provide a consistent basis for simulated time.
+
+Maintain records for:
+
+- Completed journeys.
+- Gross income.
+- Operating expenses.
+- Net profit.
+- Vehicle ownership.
+- Repairs.
+- Fuel costs.
+- Fines.
+- Career earnings.
+- Business growth.
+- Performance.
+
+Keep current-day cash separate from banked savings and historical earnings.
+
+# 47. PROFIT RANKINGS
+
+Create rankings based on meaningful financial performance.
+
+Do not rank players using gross revenue alone.
+
+Use a configurable profit calculation that accounts for operating costs.
+
+Provide season-based rankings.
+
+Prepare the ranking service to consume authoritative TRC backend information.
+
+Clearly label local testing results as local results.
+
+# 48. DANFO DUEL
+
+Include Danfo Duel in the architecture.
+
+Prepare the systems for:
+
+- Competitive challenges.
+- Player matching.
+- Challenge invitations.
+- Session setup.
+- Session state.
+- Results.
+- Rankings.
+- Competition history.
+
+Build working local challenge simulations where online services are not connected.
+
+Do not pretend local testing is live multiplayer.
+
+# 49. SPECTATOR MODE
+
+Prepare a spectator system.
+
+Spectators should be able to:
+
+- Join supported sessions.
+- Follow gameplay.
+- Observe vehicles.
+- View relevant session information.
+- Change supported viewing cameras.
+- Access appropriate spectator interfaces.
+
+Do not make spectators control the player's vehicle.
+
+# 50. GIFTING
+
+Prepare the architecture for gifting during supported gameplay.
+
+Create:
+
+- Gift selection interface.
+- Recipient identification.
+- Gift confirmation.
+- Transaction request.
+- Transaction result.
+- Gift history.
+- Appropriate visual acknowledgement.
+
+The actual transfer must depend on an authoritative backend transaction.
+
+Do not fabricate successful transfers.
+
+---
+
+# PART M — GAME INTERFACE AND PLAYER EXPERIENCE
+
+# 51. DISTINCTIVE GAME UI
+
+Create an interface that looks like a professionally designed commercial transport simulation.
+
+It must not look like a generic SaaS dashboard.
+
+Use a consistent visual identity based on Lagos transport and the game's atmosphere.
+
+Different interfaces should have their own visual character:
+
+- Main menu.
+- Driving HUD.
+- Garage.
+- Career management.
+- Vehicle inspection.
+- Transport ledger.
+- Advertising management.
+- Competition.
+- Spectator mode.
+
+Avoid:
+
+- Repetitive generic cards.
+- Unnecessary gradients.
+- Excessive rounded containers.
+- Unnecessary glow effects.
+- Generic dashboard templates.
+- Fake data.
+- Buttons without functionality.
+- Excessive decorative text.
+
+All interactions must work.
+
+# 52. REQUIRED INTERFACES
+
+Implement functional interfaces for:
+
+1. Main menu.
+2. Career creation.
+3. Driver customisation.
+4. Vehicle purchase.
+5. Garage.
+6. Vehicle inspection.
+7. Driving HUD.
+8. Route navigation.
+9. Passenger interactions.
+10. Conductor interactions.
+11. Fare collection.
+12. Financial ledger.
+13. Fuel.
+14. Vehicle condition.
+15. Repairs.
+16. Mechanic services.
+17. Cargo contracts.
+18. Career records.
+19. Profit rankings.
+20. Danfo Duel.
+21. Spectator mode.
+22. Gifting.
+23. Advertising administration.
+24. Campaign management.
+25. Settings.
+26. Save and load.
+
+Not every interface should interrupt driving.
+
+Use concise HUD elements and in-world interactions where appropriate.
+
+# 53. DRIVING HUD
+
+Provide clear driving information:
+
+- Speed.
+- Fuel.
+- Vehicle condition.
+- Current destination.
+- Current route.
+- Time.
+- Weather.
+- Passenger capacity.
+- Occupancy.
+- Current fare/takings where applicable.
+- Traffic restrictions.
+- Navigation warnings.
+- Active events.
+
+The HUD must not obscure critical road visibility.
+
+Allow basic HUD customisation.
+
+# 54. INTERACTION DESIGN
+
+Create natural interactions.
+
+Players should be able to approach relevant objects and interact using context-sensitive controls.
+
+Examples:
+
+- Enter vehicle.
+- Exit vehicle.
+- Start engine.
+- Open garage.
+- Refuel.
+- Repair.
+- Talk to conductor.
+- Accept passenger group.
+- Collect fares.
+- Inspect billboard.
+- Enter transport park.
+
+Avoid opening a generic modal for every action.
+
+Where appropriate, interactions should happen directly in the 3D world.
+
+---
+
+# PART N — SOFTWARE ARCHITECTURE AND GAME SIMULATION
+
+# 55. MODULAR PROJECT STRUCTURE
+
+Use a maintainable project structure.
+
+Suggested organisation:
+
+src/
+  app/
+  components/
+  game/
+    engine/
+    world/
+    environment/
+    roads/
+    navigation/
+    vehicles/
+    physics/
+    traffic/
+    pedestrians/
+    characters/
+    animation/
+    passengers/
+    conductor/
+    interactions/
+    economy/
+    fares/
+    fuel/
+    repairs/
+    cargo/
+    encounters/
+    weather/
+    clock/
+    advertising/
+    career/
+    competitions/
+    spectator/
+    gifting/
+    audio/
+    cameras/
+    ui/
+    persistence/
+    networking/
+    backend/
+  assets/
+    procedural/
+    materials/
+    generated/
+  server/
+    api/
+    services/
+    adapters/
+  tests/
+  docs/
+
+Keep the architecture modular.
+
+Do not put the complete game into a single source file.
+
+Use TypeScript types for important game entities and system contracts.
+
+Create reusable services, configuration objects, state machines and event contracts.
+
+# 56. CORE GAME SERVICES
+
+Implement separate services for:
+
+- World management.
+- Road navigation.
+- Vehicle physics.
+- Vehicle ownership.
+- Traffic AI.
+- Pedestrian AI.
+- Character management.
+- Character animation.
+- Passenger demand.
+- Boarding.
+- Fare collection.
+- Conductor tasks.
+- Economy.
+- Robbery resolution.
+- Fuel transactions.
+- Vehicle repairs.
+- Cargo contracts.
+- Traffic enforcement.
+- Weather.
+- World clock.
+- Advertising campaigns.
+- Career progress.
+- Competitions.
+- Spectator sessions.
+- Gifting.
+- Persistence.
+
+Services must communicate through well-defined interfaces.
+
+Avoid coupling visual animation directly to the financial or gameplay authority.
+
+# 57. SIMULATION AUTHORITY
+
+Keep gameplay authority separate from presentation.
+
+Examples:
+
+A passenger paying a fare must trigger a validated fare transaction.
+
+A conductor counting money must not itself change the wallet.
+
+A robbery animation must not directly erase a bank balance.
+
+A billboard displaying an advertisement must not determine whether a campaign has been paid for.
+
+A gift animation must not confirm a real financial transfer.
+
+The economy service must determine the actual financial result.
+
+Use an authoritative transaction interface.
+
+For offline testing, create a local simulation adapter.
+
+Label local simulated outcomes clearly.
+
+# 58. TRC PLATFORM INTEGRATION
+
+Design integration boundaries for the larger TRC platform.
+
+Prepare interfaces for:
+
+- TRC account identity.
+- Authentication.
+- Player profile.
+- Wallet.
+- Game transactions.
+- Gifting.
+- Leaderboards.
+- Career records.
+- Competitive sessions.
+- Spectator access.
+- Advertising administration.
+
+Do not create a second competing TRC wallet.
+
+Do not directly mint or transfer real TRC coins.
+
+Do not invent live account data.
+
+Keep the integration architecture replaceable.
+
+A local simulation adapter must allow the game to work independently while the actual TRC backend is unavailable.
+
+Document every integration point that awaits backend configuration.
+
+# 59. MULTIPLAYER ARCHITECTURE
+
+Prepare the application for genuine online gameplay.
+
+Use server-managed session state where appropriate.
+
+Support an architecture for:
+
+- Player identities.
+- Session creation.
+- Session membership.
+- Player state.
+- Challenge management.
+- Competitive results.
+- Spectator connections.
+- Gifting events.
+
+Use a suitable real-time transport.
+
+Prevent client-side authority from deciding critical financial or competitive results.
+
+Do not represent a local simulation as real multiplayer.
+
+# 60. SAVE AND LOAD
+
+Create a durable local save system.
+
+Persist:
+
+- Driver appearance.
+- Career state.
+- Vehicle ownership.
+- Vehicle condition.
+- Current-day finances.
+- Banked savings.
+- Historical earnings.
+- Completed journeys.
+- Career progress.
+- Settings.
+- Relevant world state.
+
+Use versioned save data.
+
+Include safe recovery and migration logic.
+
+Closing and reopening the game must not silently reset the player's progress.
+
+# 61. PERFORMANCE AND WORLD MANAGEMENT
+
+The game must be designed for real-time browser performance.
+
+Implement:
+
+- Object pooling.
+- Traffic lifecycle management.
+- Pedestrian lifecycle management.
+- Level of detail.
+- Frustum culling.
+- Occlusion management where useful.
+- Instancing.
+- Shared materials.
+- Efficient geometry.
+- Efficient shadows.
+- Texture optimisation.
+- World chunking.
+- Lazy scene loading.
+- Efficient simulation updates.
+- Configurable traffic density.
+- Configurable pedestrian density.
+
+Do not spawn unlimited vehicles or pedestrians.
+
+Do not render the entire city at maximum detail at all times.
+
+Use sensible world-loading boundaries.
+
+Provide performance monitoring during development.
+
+---
+
+# PART O — AUDIO AND SOUND DESIGN
+
+# 62. IMMERSIVE LAGOS AUDIO
+
+Create an authentic sound environment.
+
+Include:
+
+- Vehicle engines.
+- Engine idling.
+- Acceleration.
+- Gear changes.
+- Braking.
+- Horns.
+- Tyre sounds.
+- Road ambience.
+- Pedestrian voices.
+- Passenger conversations.
+- Conductors calling destinations.
+- Market ambience.
+- Traffic officials.
+- Fuel station activity.
+- Repair workshop sounds.
+- Rain.
+- Thunder where appropriate.
+- Water and waterfront ambience.
+
+Use spatial audio where practical.
+
+Sounds must change with location, distance and environmental conditions.
+
+# 63. CHARACTER DIALOGUE
+
+Use natural Nigerian English and Lagos Pidgin where appropriate.
+
+Characters should communicate according to the situation.
+
+Example conductor dialogue:
+
+"Oshodi! Oshodi!"
+
+"Yaba! Yaba!"
+
+"Enter, enter! One more!"
+
+"Last seat! Come inside!"
+
+"Madam, where you dey go?"
+
+Avoid repetitive dialogue loops.
+
+Create contextual dialogue variations.
+
+Where generated voice services are available, keep audio generation behind a configurable interface.
+
+Do not assume a working voice service without actually testing it.
+
+Do not include copyrighted music.
+
+Ambient sound should be the primary soundscape.
+
+# 64. AUDIO SETTINGS
+
+Provide:
+
+- Master volume.
+- Engine volume.
+- Environmental volume.
+- Dialogue volume.
+- Interface volume.
+- Mute options.
+
+Audio must be managed efficiently.
+
+Do not trigger unlimited simultaneous audio sources.
+
+---
+
+# PART P — REQUIRED FIRST INTEGRATED PLAYABLE BUILD
+
+# 65. FIRST BUILD OBJECTIVE
+
+The first integrated build must demonstrate the actual game loop.
+
+Do not deliver an empty city with a moving vehicle.
+
+Create a connected playable Lagos environment containing:
+
+- A recognisable urban district.
+- Connected roads.
+- Junctions.
+- Alternative routes.
+- A substantial bridge environment.
+- Water and canoe activity where appropriate.
+- Daytime.
+- Twilight.
+- Nighttime.
+- At least one meaningful weather condition.
+- A controllable Keke Napep.
+- A recognisable yellow Danfo.
+- A recognisable white Korope.
+- Vehicle-specific handling.
+- Yellow Danfo road restriction logic.
+- Functional traffic AI.
+- A visible player driver.
+- Passenger collection.
+- Passenger boarding.
+- Passenger seating.
+- Fare collection.
+- Passenger alighting.
+- Conductor interaction on the Danfo.
+- Fuel consumption.
+- Refuelling.
+- Current-day income and expense records.
+- Passenger group pickup.
+- Foundations of the contextual robbery system.
+- Protected robbery accounting.
+- A physical 3D billboard displaying static creative media.
+- A prepared billboard video-rendering path.
+- Working local save and load.
+
+The complete project architecture must also account for the remaining systems described in this specification.
+
+Do not declare deferred systems completed merely because their interfaces exist.
+
+# 66. INITIAL GAMEPLAY SCENARIO
+
+Use the following as the initial playable demonstration.
+
+The player starts in the Lagos mainland environment.
+
+The player creates or selects their driver appearance.
+
+The career begins with sufficient capital to buy a Keke Napep, but no free vehicle.
+
+The player purchases the Keke.
+
+The player enters the vehicle.
+
+The world is already active.
+
+Traffic moves around the player.
+
+Pedestrians walk.
+
+Other commercial vehicles operate.
+
+Passengers wait at appropriate locations.
+
+The player drives through the world and collects passengers.
+
+The player must complete actual journeys and earn revenue.
+
+The player pays fuel and operating expenses.
+
+The player can inspect their daily financial performance.
+
+The player begins building their transport business.
+
+This must be a playable and connected experience, not a cinematic introduction.
+
+---
+
+# PART Q — TESTING AND ACCEPTANCE
+
+# 67. ACTUAL FUNCTIONAL TESTING
+
+Test the application in the browser and verify the actual running game.
+
+Do not treat successful code generation as proof that a feature works.
+
+Do not declare features complete because a button or menu exists.
+
+Test:
+
+## Driving
+
+- Entering a vehicle.
+- Exiting a vehicle.
+- Starting the engine.
+- Acceleration.
+- Braking.
+- Steering.
+- Reverse.
+- Vehicle collision.
+- Camera changes.
+- Different vehicle handling.
+
+## Characters
+
+- Driver visibility.
+- Driver positioning.
+- Conductor behaviour.
+- Passenger approach.
+- Boarding.
+- Seating.
+- Fare payment.
+- Alighting.
+- Character collision.
+- Animation continuity.
+
+## Economy
+
+- Starting capital.
+- Keke purchase.
+- Fare collection.
+- Fuel expenses.
+- Repair expenses.
+- Levy transactions.
+- Net profit.
+- Current-day cash.
+- Banked savings.
+- Historical earnings.
+- Robbery protection.
+
+## World
+
+- Connected roads.
+- Road navigation.
+- Traffic.
+- Pedestrians.
+- Bridge environments.
+- Water.
+- Day/night transitions.
+- Twilight appearance.
+- Headlights.
+- Streetlights.
+- Weather.
+- Wet-road conditions.
+
+## Restrictions
+
+- Vehicle-specific requirements.
+- Passenger capacity.
+- Group all-or-nothing pickup.
+- Yellow Danfo restricted Island routes.
+- Enforcement response.
+
+## Advertising
+
+- Physical billboard geometry.
+- Static creative rendering.
+- Video rendering pathway.
+- Campaign scheduling architecture.
+- Clear backend dependencies.
+
+## Persistence
+
+- Saving.
+- Closing the application.
+- Reopening.
+- Restoring career progress.
+- Restoring vehicle ownership.
+- Restoring balances.
+- Restoring settings.
+
+# 68. BUILD VALIDATION
+
+Run the available project checks.
+
+Resolve:
+
+- TypeScript errors.
+- Build errors.
+- Runtime errors.
+- Missing dependencies.
+- Broken imports.
+- Physics errors.
+- Rendering errors.
+- Failed route transitions.
+- Broken UI interactions.
+- Save/load failures.
+
+Avoid suppressing important errors simply to make the build appear successful.
+
+Test on the actual browser preview.
+
+If a feature cannot be completely tested, identify the reason.
+
+# 69. DELIVERABLES
+
+Prepare the complete source project.
+
+Required deliverables:
+
+1. Full React and TypeScript project.
+2. Complete Three.js game source.
+3. 3D asset generation code.
+4. Vehicle and physics systems.
+5. Character and animation systems.
+6. Environment and road systems.
+7. Traffic and pedestrian AI.
+8. Economy and gameplay services.
+9. All relevant UI components.
+10. Backend integration adapters.
+11. Local persistence.
+12. README.md.
+13. PROJECT_MASTER_PLAN.md.
+14. TECHNICAL_ARCHITECTURE.md.
+15. GAME_SYSTEMS.md.
+16. ASSET_MANIFEST.md.
+17. BUILD_STATUS.md.
+18. TEST_REPORT.md.
+19. KNOWN_LIMITATIONS.md.
+20. Instructions for local development and deployment.
+
+Make the source available for ZIP export and GitHub synchronisation.
+
+Do not deliver only a video, an image, a concept screen or a playable demo without the underlying source.
+
+# 70. HONEST IMPLEMENTATION REPORT
+
+At the end of each significant development stage, categorise every relevant feature as:
+
+**A. Fully implemented and tested**
+
+**B. Implemented but not fully tested**
+
+**C. Architecturally prepared but awaiting additional work**
+
+**D. Awaiting backend integration**
+
+**E. Awaiting asset-quality improvement**
+
+**F. Not implemented**
+
+Never claim a system works because a button exists.
+
+Never invent a completed integration.
+
+Never hide missing functionality behind decorative menus.
+
+---
+
+# FINAL DIRECTIVE
+
+TRC Danfo must feel like Lagos.
+
+It must look like a genuine 3D game.
+
+The player must drive through a connected Nigerian urban environment, encounter real traffic conditions, pick up passengers, manage a conductor, calculate fares, pay for fuel, deal with transport levies, maintain vehicles, navigate road restrictions, experience changing weather, encounter unexpected events and build a commercial transport business.
+
+The city must be alive.
+
+Passengers must behave like people.
+
+Characters must be genuine animated 3D humanoids.
+
+Vehicles must look and behave like their real-world counterparts.
+
+The Keke, Korope and Danfo must feel fundamentally different to operate.
+
+The road network must support actual navigation.
+
+The economy must use proper transaction logic.
+
+The world must evolve with the clock, traffic and weather.
+
+The advertising network must exist physically inside the 3D environment.
+
+The game must have an architecture capable of integrating with TRC's existing platform.
+
+Do not simplify the product into a generic driving demo.
+
+Do not substitute 2D images for 3D models.
+
+Do not ask the user to provide external assets.
+
+Do not discard difficult systems.
+
+Do not pretend that unconnected backend systems are operational.
+
+**Start by creating the real project, implementing its technical foundation and building the first integrated playable Lagos transport experience. Continue expanding the complete specification through controlled development stages while preserving the established architecture.**
+
+The objective is not to show what TRC Danfo might look like.
+
+**The objective is to build TRC Danfo.**

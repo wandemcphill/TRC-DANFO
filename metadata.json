@@ -1,0 +1,6 @@
+{
+  "name": "TRC Danfo — Lagos 3D Commercial Transport Simulation",
+  "description": "A fully 3D Lagos commercial transport, driving, and urban business simulation module engineered for The Remnant Clan (TRC) platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

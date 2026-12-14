@@ -1,0 +1,48 @@
+@import "tailwindcss";
+
+/* Scoped game root tokens — never leak into host TRC application styles */
+.trc-danfo-root {
+  --danfo-yellow: #f4b806;
+  --danfo-amber: #d98a00;
+  --danfo-asphalt: #121316;
+  --danfo-panel: rgba(16, 18, 22, 0.92);
+  --danfo-surface: rgba(25, 28, 34, 0.94);
+  --danfo-border: rgba(255, 255, 255, 0.12);
+  --danfo-green: #16a34a;
+  --danfo-red: #dc2626;
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  color: #f5f5f4;
+  background-color: #0d0e11;
+}
+
+.trc-danfo-root .font-display {
+  font-family: 'Barlow Condensed', system-ui, sans-serif;
+}
+
+.trc-danfo-root .font-mono-num {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.trc-danfo-root .hud-num-stroke {
+  paint-order: stroke fill;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.9);
+}
+
+.trc-danfo-root ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.trc-danfo-root ::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.trc-danfo-root ::-webkit-scrollbar-thumb {
+  background: rgba(244, 184, 6, 0.35);
+  border-radius: 3px;
+}
+
+.trc-danfo-root ::-webkit-scrollbar-thumb:hover {
+  background: rgba(244, 184, 6, 0.6);
+}
