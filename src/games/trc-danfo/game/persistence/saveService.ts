@@ -12,7 +12,6 @@ import {
 } from '../config/gameData';
 import { createInitialEconomyState } from '../economy/economyService';
 import { createInitialSparePartsInventory } from '../maintenance/autoPartsService';
-import { createInitialSparePartsInventory } from '../maintenance/autoPartsService';
 
 export const CURRENT_SAVE_SCHEMA_VERSION = 1;
 const DB_NAME = 'trc_danfo_career_db';

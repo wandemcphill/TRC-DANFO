@@ -242,16 +242,16 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
   const wearArcColor =
     wearMetrics.status === 'critical'
       ? '#ef4444'
-      : wearMetrics.status === 'service_due'
+      : wearMetrics.status === 'worn'
         ? '#f59e0b'
-        : wearMetrics.status === 'worn'
+        : wearMetrics.status === 'fair'
           ? '#eab308'
           : '#10b981';
 
   const needsServiceAttention =
     fuelMetrics.status === 'reserve' ||
     fuelMetrics.status === 'empty' ||
-    wearMetrics.status === 'service_due' ||
+    wearMetrics.status === 'worn' ||
     wearMetrics.status === 'critical';
 
   return (
@@ -852,7 +852,7 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
                     className={
                       wearMetrics.status === 'critical'
                         ? 'text-red-400'
-                        : wearMetrics.status === 'service_due'
+                        : wearMetrics.status === 'worn'
                           ? 'text-amber-300'
                           : 'text-emerald-400'
                     }

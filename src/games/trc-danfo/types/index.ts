@@ -279,33 +279,6 @@ export interface AutoDealershipData {
   z: number;
   rotationY: number;
   accentColor: string;
-  tradeInRate: number; // 0.65 - 0.75
-  featuredClasses: VehicleClassId[];
-  tagline: string;
-}
-
-export interface AutoPartsShopData {
-  id: string;
-  name: string;
-  ownerName: string;
-  district: DistrictId;
-  x: number;
-  z: number;
-  rotationY: number;
-  accentColor: string;
-  priceMultiplier: number; // 0.9 - 1.15
-  specialty: string;
-}
-
-export interface AutoDealershipData {
-  id: string;
-  name: string;
-  dealerName: string;
-  district: DistrictId;
-  x: number;
-  z: number;
-  rotationY: number;
-  accentColor: string;
   tradeInRate: number; // e.g. 0.65 - 0.72 of condition-adjusted value
   featuredClasses: VehicleClassId[];
   tagline: string;

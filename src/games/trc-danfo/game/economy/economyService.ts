@@ -335,43 +335,6 @@ export function purchaseVehicleTransaction(
   };
 }
 
-export function sellVehicleTransaction(
-  economy: EconomyState,
-  ownedVehicles: OwnedVehicle[],
-  vehicleInstanceId: string,
-  salePriceNaira: number,
-  dealershipName: string,
-  timeLabel: string,
-): {
-  ok: boolean;
-  economy: EconomyState;
-  ownedVehicles: OwnedVehicle[];
-  reason?: string;
-} {
-  const target = ownedVehicles.find((v) => v.instanceId === vehicleInstanceId);
-  if (!target) {
-    return { ok: false, economy, ownedVehicles, reason: 'Vehicle not found in fleet.' };
-  }
-  const safePrice = Math.max(50_000, Math.round(salePriceNaira));
-  const spec = VEHICLE_SPECS[target.classId];
-  return {
-    ok: true,
-    ownedVehicles: ownedVehicles.filter((v) => v.instanceId !== vehicleInstanceId),
-    economy: {
-      ...economy,
-      bankedSavings: economy.bankedSavings + safePrice,
-      ledger: appendLedger(economy, {
-        day: economy.currentDay,
-        timeLabel,
-        category: 'vehicle_sale',
-        description: `Sold ${spec.name} (${target.plateNumber}) at ${dealershipName}`,
-        amountNaira: safePrice,
-        balanceBucket: 'banked_savings',
-      }),
-    },
-  };
-}
-
 /**
  * Sells or trades in an owned commercial vehicle at a Lagos Automobile Shop,
  * crediting the resale proceeds directly into protected bankedSavings.

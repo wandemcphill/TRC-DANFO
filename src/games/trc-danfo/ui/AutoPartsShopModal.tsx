@@ -171,7 +171,7 @@ export const AutoPartsShopModal: React.FC<AutoPartsShopModalProps> = ({
                       <div className="flex items-center gap-2 text-sm font-bold text-white">
                         <span>{item.name}</span>
                         <span className="text-xs font-mono-num text-emerald-400 font-semibold">
-                          · {item.effectLabel}
+                          · {item.effectSummary}
                         </span>
                       </div>
                       <p className="text-xs text-neutral-400 mt-0.5">{item.description}</p>

@@ -229,7 +229,7 @@ export const RoadsideMechanicModal: React.FC<RoadsideMechanicModalProps> = ({
                 className={`mt-0.5 font-bold ${
                   wearMetrics.status === 'critical'
                     ? 'text-red-400'
-                    : wearMetrics.status === 'service_due'
+                    : wearMetrics.status === 'worn'
                       ? 'text-amber-300'
                       : 'text-emerald-400'
                 }`}
@@ -595,7 +595,7 @@ export const RoadsideMechanicModal: React.FC<RoadsideMechanicModalProps> = ({
                         <div className="flex items-center gap-2 text-sm font-semibold text-neutral-100">
                           <span>{item.name}</span>
                           <span className="text-xs font-mono-num text-emerald-400">
-                            · {item.effectLabel}
+                            · {item.effectSummary}
                           </span>
                         </div>
                         <p className="text-xs text-neutral-400 mt-0.5">{item.description}</p>
