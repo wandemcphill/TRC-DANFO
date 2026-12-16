@@ -49,7 +49,14 @@ import {
   type LoadedMixamoCharacter,
   type MixamoInspectionReport,
 } from '../characters/mixamoPipeline';
-import { evaluateWorldLighting, formatWorldClock } from '../clock/worldClock';
+import {
+  createUalCharacter,
+  loadUniversalAnimationLibrary,
+  ualFitScale,
+  type UalCharacter,
+  type UniversalAnimationLibrary,
+} from '../characters/universalAnimationLibrary';
+import { evaluateWorldLighting, formatWorldClock, shouldAcceptWorldClock } from '../clock/worldClock';
 import {
   AUTO_DEALERSHIPS,
   AUTO_PARTS_SHOPS,
@@ -68,11 +75,15 @@ import {
   findNearestLocation,
   getRoadElevationAt,
   isInIslandRestrictedZone,
+  kekeBridgeEscapePoint,
+  resolveIslandBarrier,
   LAGOS_ROAD_NODES,
+  nextRouteInstruction,
   NODE_MAP,
 } from '../roads/roadGraph';
 import {
   createTrafficAndPedestrianSystem,
+  type CharterWalkerSpec,
   type TrafficAndPedestrianSystem,
   type WorldPassengerActor,
 } from '../traffic/trafficAndPedestrians';
@@ -83,6 +94,7 @@ import {
   stepVehiclePhysics,
   type VehiclePhysicsState,
 } from '../vehicles/vehiclePhysics';
+import { passengersReadyToAlight, remainingSeats } from '../boarding/fareCollectionService';
 import { buildLagosWorld, type LagosWorldRuntime } from '../world/worldBuilder';
 
 // Module-scope scratch math objects (zero GC inside tick loop)
@@ -95,6 +107,8 @@ const _sunPos = new THREE.Vector3();
 export interface EngineCallbacks {
   onTelemetry: (snap: HUDTelemetrySnapshot) => void;
   onPassengerBoarded: (pax: ActivePassenger) => void;
+  onCharterGroupBoarded: (passengers: ActivePassenger[]) => void;
+  onCharterGroupAborted: (groupId: string) => void;
   onPassengerAlighted: (pax: ActivePassenger) => void;
   onVehicleDelta: (delta: {
     fuelBurned: number;
@@ -179,13 +193,24 @@ export class LagosEngineController {
   private driverRig: ArticulatedHumanRig | null = null;
   private mixamoLib: BundledMixamoLibrary | null = null;
   private mixamoDriver: LoadedMixamoCharacter | null = null;
+  private ualLibrary: UniversalAnimationLibrary | null = null;
+  private ualDriver: UalCharacter | null = null;
+  private ualConductor: UalCharacter | null = null;
+  private ualMechanics: UalCharacter[] = [];
   private conductorRig: ArticulatedHumanRig | null = null;
   private mixamoConductor: LoadedMixamoCharacter | null = null;
-  private seatedPassengerRigs: { id: string; rig: ArticulatedHumanRig; mixamoRig?: LoadedMixamoCharacter }[] = [];
+  private seatedPassengerRigs: {
+    id: string;
+    rig: ArticulatedHumanRig;
+    mixamoRig?: LoadedMixamoCharacter;
+    ual?: UalCharacter;
+  }[] = [];
   private mixamoWorldNpcs: { rig: LoadedMixamoCharacter; action: AnimationActionKey; x: number; z: number }[] = [];
   private lastGearLabel = 'N';
   private gearShiftPulse = 0;
   private demoDanfoRig: VehicleRig | null = null;
+  private routeGuide: THREE.Line | null = null;
+  private routeGuideId: string | null = null;
 
   // Physics & Simulation state
   private physics: VehiclePhysicsState;
@@ -200,6 +225,8 @@ export class LagosEngineController {
   private rightIndicator = false;
   private doorOpen = false;
   private doorOpenTimer = 0;
+  private lastUnpaidDropoffNagSec = -100;
+  private autoAlightedIds = new Set<string>();
   private cameraMode: CameraMode = 'chase';
   private inspectYaw = 0.65;
   private snapCameraNextFrame = true;
@@ -209,6 +236,7 @@ export class LagosEngineController {
   private conductorSpeechTimer = 0;
   private worldTimeMinutes = 8 * 60 + 15;
   private lastRestrictionAlertSec = -99;
+  private lastKekeBridgeSec = -99;
   private lastAgberoAlertSec = -99;
   private lastLowFuelBeepSec = -99;
 
@@ -253,7 +281,7 @@ export class LagosEngineController {
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
     );
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const w = Math.max(container.clientWidth, 320);
     const h = Math.max(container.clientHeight, 240);
@@ -330,6 +358,7 @@ export class LagosEngineController {
 
     // Auto-load verified bundled Mixamo FBX character & 16 animation clips asynchronously
     void this.initBundledMixamoAssets();
+    void this.initUniversalAnimations();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -357,7 +386,11 @@ export class LagosEngineController {
     if (prevPhase !== next.phase) {
       this.snapCameraNextFrame = true;
     }
-    this.worldTimeMinutes = next.worldTimeMinutes;
+    // The engine owns the running clock. React state lags by less than a minute while
+    // driving; copying it back every update froze day, twilight, and night.
+    if (shouldAcceptWorldClock(this.worldTimeMinutes, next.worldTimeMinutes)) {
+      this.worldTimeMinutes = next.worldTimeMinutes;
+    }
     this.audio.updateSettings(next.settings);
 
     if (
@@ -442,13 +475,24 @@ export class LagosEngineController {
         this.onFoot = false;
         this.doorOpen = true;
         this.doorOpenTimer = 2.0;
-        this.attachDriverToVehicle();
+        this.attachDriverToVehicleOrScene();
       }
     }
   }
 
   public setTouchInput(input: Partial<{ throttle: number; brake: number; steer: number }>) {
     this.touchControls = { ...this.touchControls, ...input };
+  }
+
+  public placeVehicle(x: number, z: number, heading: number) {
+    this.physics = createInitialVehiclePhysics(x, z, heading);
+    this.footPos.set(x + 2.2, this.physics.y, z);
+    this.footHeading = heading;
+    this.snapCameraNextFrame = true;
+    if (this.vehicleRig) {
+      this.vehicleRig.root.position.set(this.physics.x, this.physics.y, this.physics.z);
+      this.vehicleRig.root.rotation.y = heading;
+    }
   }
 
   public teleportToNode(nodeId: string) {
@@ -500,7 +544,11 @@ export class LagosEngineController {
     if (!this.vehicleRig || !this.extState.activeVehicle) return 0;
     const loc = findNearestLocation(this.physics.x, this.physics.z);
     const spec = VEHICLE_SPECS[this.extState.activeVehicle.classId];
-    const freeSeats = spec.capacity - this.extState.passengers.length;
+    const freeSeats = remainingSeats(
+      spec.capacity,
+      this.extState.passengers.length,
+      this.trafficSys.countWalkingToDoor(),
+    );
     if (freeSeats <= 0) return 0;
 
     this.doorOpen = true;
@@ -530,7 +578,11 @@ export class LagosEngineController {
   public boardSpecificPassenger(worldPassengerId: string): boolean {
     if (!this.vehicleRig || !this.extState.activeVehicle) return false;
     const spec = VEHICLE_SPECS[this.extState.activeVehicle.classId];
-    if (this.extState.passengers.length >= spec.capacity) return false;
+    if (
+      remainingSeats(spec.capacity, this.extState.passengers.length, this.trafficSys.countWalkingToDoor()) <= 0
+    ) {
+      return false;
+    }
 
     this.computeDoorWorldPosition();
     const actor = this.trafficSys.boardSpecificPassenger(
@@ -548,6 +600,38 @@ export class LagosEngineController {
     return true;
   }
 
+  public countWalkingToDoor(): number {
+    return this.trafficSys.countWalkingToDoor();
+  }
+
+  public beginCharterBoarding(groupId: string, members: CharterWalkerSpec[]): number {
+    if (!this.vehicleRig || !this.extState.activeVehicle || members.length === 0) return 0;
+    const spec = VEHICLE_SPECS[this.extState.activeVehicle.classId];
+    if (spec.requiresConductor && !this.extState.hiredConductor) return 0;
+    if (
+      members.length >
+      remainingSeats(spec.capacity, this.extState.passengers.length, this.trafficSys.countWalkingToDoor())
+    ) {
+      return 0;
+    }
+    const stop = this.findNearestBusStopNode(this.physics.x, this.physics.z);
+    if (!stop) return 0;
+    this.doorOpen = true;
+    this.doorOpenTimer = 8;
+    this.computeDoorWorldPosition();
+    const spawned = this.trafficSys.spawnCharterGroup(stop.id, groupId, members);
+    if (spawned.length > 0) {
+      this.audio.playDoorSlide(true);
+      this.audio.playCrowdReaction('boarding_chatter');
+      if (this.extState.hiredConductor) {
+        this.sayConductor(
+          `${this.extState.hiredConductor.nickname}: "Oya, una enter together! Nobody remain for outside!"`,
+        );
+      }
+    }
+    return spawned.length;
+  }
+
   public summonCommutersAtNearestStop(): number {
     const px = this.onFoot ? this.footPos.x : this.physics.x;
     const pz = this.onFoot ? this.footPos.z : this.physics.z;
@@ -561,8 +645,51 @@ export class LagosEngineController {
     return added;
   }
 
+  /** Drop paid passengers when the vehicle is stopped beside their destination. */
+  public dropPaidPassengersIfAtDestination(): ActivePassenger[] {
+    if (this.onFoot || !this.vehicleRig) return [];
+    if (Math.abs(this.physics.speedMps) > 1.8) return [];
+    const liveIds = new Set(this.extState.passengers.map((p) => p.id));
+    for (const id of this.autoAlightedIds) {
+      if (!liveIds.has(id)) this.autoAlightedIds.delete(id);
+    }
+    const stop = this.findNearestBusStopNode(this.physics.x, this.physics.z);
+    if (Math.hypot(this.physics.x - stop.x, this.physics.z - stop.z) > 16) return [];
+    const unpaid = this.extState.passengers.filter(
+      (p) => p.destinationNodeId === stop.id && !p.farePaid,
+    );
+    if (unpaid.length > 0 && this.elapsedSec - this.lastUnpaidDropoffNagSec > 8) {
+      this.lastUnpaidDropoffNagSec = this.elapsedSec;
+      const speaker = this.extState.hiredConductor?.nickname;
+      this.sayConductor(
+        speaker
+          ? `${speaker}: "Oga, collect fare before dem drop for ${stop.name}!"`
+          : `Collect the fare before passengers drop at ${stop.name}.`,
+      );
+    }
+    const ready = passengersReadyToAlight(this.extState.passengers, stop.id).filter(
+      (p) => !this.autoAlightedIds.has(p.id),
+    );
+    if (ready.length === 0) return [];
+    this.doorOpen = true;
+    this.doorOpenTimer = 4.5;
+    this.computeDoorWorldPosition();
+    this.audio.playDoorSlide(true);
+    for (const pax of ready) {
+      this.autoAlightedIds.add(pax.id);
+      this.trafficSys.spawnAlightingPassenger(_doorWorldPos.x, _doorWorldPos.z, {
+        skinTone: pax.skinTone,
+        shirtColor: pax.shirtColor,
+        trouserColor: pax.trouserColor,
+        gender: pax.gender,
+      });
+      this.callbacks.onPassengerAlighted(pax);
+    }
+    return ready;
+  }
+
   public alightPassengersForStop(nodeId: string): ActivePassenger[] {
-    const alighting = this.extState.passengers.filter((p) => p.destinationNodeId === nodeId);
+    const alighting = passengersReadyToAlight(this.extState.passengers, nodeId);
     if (alighting.length === 0) return [];
     this.doorOpen = true;
     this.doorOpenTimer = 4.0;
@@ -583,7 +710,7 @@ export class LagosEngineController {
 
   public alightSpecificPassenger(passengerId: string): ActivePassenger | null {
     const pax = this.extState.passengers.find((p) => p.id === passengerId);
-    if (!pax) return null;
+    if (!pax || !pax.farePaid) return null;
     this.doorOpen = true;
     this.doorOpenTimer = 3.5;
     this.computeDoorWorldPosition();
@@ -704,22 +831,6 @@ export class LagosEngineController {
   private spawnMixamoWorldNpcs(lib: BundledMixamoLibrary) {
     if (this.mixamoWorldNpcs.length > 0) return;
 
-    // Mechanics standing at Lagos repair workshops
-    for (const mech of MECHANIC_WORKSHOPS) {
-      const rig = instantiateMixamoCharacter(lib.sourceObject, lib.sourceReport, lib.clips, {
-        primaryColor: '#1e3a8a',
-        accentColor: '#5a3520',
-        gender: 'male',
-        build: 'broad',
-        hasCap: true,
-      });
-      rig.root.position.set(mech.x - 1.8, 0, mech.z + 2.4);
-      rig.root.rotation.y = Math.PI * 0.4;
-      this.scene.add(rig.root);
-      stepMixamoCharacter(rig, 'talking', 0.016);
-      this.mixamoWorldNpcs.push({ rig, action: 'talking', x: mech.x - 1.8, z: mech.z + 2.4 });
-    }
-
     // Roadside Trader & Agbero Caller right beside Ojota Motor Park (visible near start!)
     const traderSpecs: {
       x: number;
@@ -838,6 +949,24 @@ export class LagosEngineController {
   }
 
   private attachDriverToVehicleOrScene() {
+    if (this.ualDriver) {
+      if (this.mixamoDriver) this.mixamoDriver.root.visible = false;
+      if (this.driverRig) this.driverRig.root.visible = false;
+      this.ualDriver.root.visible = true;
+      const inCabin = !this.onFoot && Boolean(this.vehicleRig);
+      this.ualDriver.root.scale.setScalar(ualFitScale(this.extState.driver.gender, inCabin ? 'cabin' : 'street'));
+      if (!inCabin) {
+        this.scene.add(this.ualDriver.root);
+        this.ualDriver.root.position.copy(this.footPos);
+        this.ualDriver.root.rotation.set(0, this.footHeading, 0);
+      } else if (this.vehicleRig) {
+        const anchor = this.vehicleRig.driverSeatAnchor;
+        this.vehicleRig.bodyGroup.add(this.ualDriver.root);
+        this.ualDriver.root.position.set(anchor.x, anchor.y, anchor.z);
+        this.ualDriver.root.rotation.set(0, 0, 0);
+      }
+      return;
+    }
     if (this.mixamoDriver) {
       if (this.driverRig) this.driverRig.root.visible = false;
       if (this.onFoot || !this.vehicleRig) {
@@ -865,7 +994,81 @@ export class LagosEngineController {
     }
   }
 
+  private mountUalDriver() {
+    if (!this.ualLibrary) return;
+    const driver = this.extState.driver;
+    this.ualDriver?.root.parent?.remove(this.ualDriver.root);
+    this.ualDriver?.dispose();
+    this.ualDriver = createUalCharacter(this.ualLibrary, {
+      shirt: driver.shirtColor,
+      skin: driver.skinTone,
+      gender: driver.gender,
+      fit: this.onFoot || !this.vehicleRig ? 'street' : 'cabin',
+    });
+    this.attachDriverToVehicleOrScene();
+    this.ualDriver.play(this.onFoot || !this.vehicleRig ? 'idle' : 'driving');
+  }
+
+  private async initUniversalAnimations() {
+    const lib = await loadUniversalAnimationLibrary();
+    if (this.disposed) return;
+    if (!lib) return;
+    this.ualLibrary = lib;
+    this.mountUalDriver();
+    this.syncConductorRig(this.extState.hiredConductor);
+    this.upgradeSeatedPassengersToUal();
+    this.spawnUalMechanics();
+    this.trafficSys.attachUniversalLibrary(lib);
+  }
+
+  private spawnUalMechanics() {
+    if (!this.ualLibrary || this.ualMechanics.length > 0) return;
+    for (const mech of MECHANIC_WORKSHOPS) {
+      const mechanic = createUalCharacter(this.ualLibrary, {
+        shirt: '#1e3a8a',
+        skin: '#5a3520',
+        gender: 'male',
+      });
+      mechanic.root.position.set(mech.x - 1.8, 0, mech.z + 2.4);
+      mechanic.root.rotation.y = Math.PI * 0.4;
+      mechanic.play('fixing');
+      this.scene.add(mechanic.root);
+      this.ualMechanics.push(mechanic);
+    }
+  }
+
+  private upgradeSeatedPassengersToUal() {
+    if (!this.ualLibrary || !this.vehicleRig) return;
+    for (let i = 0; i < this.seatedPassengerRigs.length; i++) {
+      const entry = this.seatedPassengerRigs[i];
+      if (entry.ual) continue;
+      const pax = this.extState.passengers.find((person) => person.id === entry.id);
+      if (!pax) continue;
+      const anchor =
+        this.vehicleRig.passengerSeatAnchors[
+          i % Math.max(1, this.vehicleRig.passengerSeatAnchors.length)
+        ];
+      if (!anchor) continue;
+      const seated = createUalCharacter(this.ualLibrary, {
+        shirt: pax.shirtColor,
+        skin: pax.skinTone,
+        gender: pax.gender,
+        fit: 'cabin',
+      });
+      seated.root.position.set(anchor.x, anchor.y, anchor.z);
+      seated.play(i % 2 === 0 ? 'sitting' : 'sitting_talking');
+      this.vehicleRig.bodyGroup.add(seated.root);
+      entry.rig.root.visible = false;
+      if (entry.mixamoRig) entry.mixamoRig.root.visible = false;
+      entry.ual = seated;
+    }
+  }
+
   private rebuildDriverRig(driver: DriverCustomization) {
+    if (this.ualLibrary) {
+      this.mountUalDriver();
+      return;
+    }
     if (this.mixamoDriver) {
       applyModularAppearanceToMixamoRig(this.mixamoDriver, {
         primaryColor: driver.shirtColor,
@@ -916,6 +1119,12 @@ export class LagosEngineController {
 
   private syncVehicleClass(classId: VehicleClassId | null) {
     if (this.vehicleRig) {
+      if (this.ualDriver && this.ualDriver.root.parent === this.vehicleRig.bodyGroup) {
+        this.scene.add(this.ualDriver.root);
+      }
+      if (this.ualConductor && this.ualConductor.root.parent === this.vehicleRig.bodyGroup) {
+        this.scene.remove(this.ualConductor.root);
+      }
       if (this.mixamoDriver && this.mixamoDriver.root.parent === this.vehicleRig.bodyGroup) {
         this.scene.add(this.mixamoDriver.root);
       }
@@ -945,7 +1154,7 @@ export class LagosEngineController {
     this.vehicleRig.root.rotation.y = this.physics.heading;
     this.scene.add(this.vehicleRig.root);
     this.onFoot = false;
-    this.attachDriverToVehicle();
+    this.attachDriverToVehicleOrScene();
     this.attachConductorToVehicle();
     this.syncSeatedPassengers(this.extState.passengers);
 
@@ -959,6 +1168,11 @@ export class LagosEngineController {
   }
 
   private syncConductorRig(conductor: ConductorProfile | null) {
+    if (this.ualConductor) {
+      this.ualConductor.root.parent?.remove(this.ualConductor.root);
+      this.ualConductor.dispose();
+      this.ualConductor = null;
+    }
     if (this.mixamoConductor) {
       this.mixamoConductor.root.parent?.remove(this.mixamoConductor.root);
       this.mixamoConductor.dispose();
@@ -994,6 +1208,17 @@ export class LagosEngineController {
       this.conductorRig.root.visible = false;
       stepMixamoCharacter(this.mixamoConductor, 'yelling', 0.016);
     }
+    if (this.ualLibrary) {
+      this.ualConductor = createUalCharacter(this.ualLibrary, {
+        shirt: conductor.shirtColor,
+        skin: conductor.skinTone,
+        gender: 'male',
+        fit: 'cabin',
+      });
+      this.conductorRig.root.visible = false;
+      if (this.mixamoConductor) this.mixamoConductor.root.visible = false;
+      this.ualConductor.play('sitting_talking');
+    }
 
     this.attachConductorToVehicle();
   }
@@ -1001,8 +1226,18 @@ export class LagosEngineController {
   private attachConductorToVehicle() {
     if (!this.vehicleRig || !this.currentVehicleClass) return;
     const spec = VEHICLE_SPECS[this.currentVehicleClass];
-    if (this.mixamoConductor) {
+    if (this.ualConductor) {
       if (!spec.requiresConductor) {
+        this.ualConductor.root.visible = false;
+      } else {
+        this.ualConductor.root.visible = true;
+        this.vehicleRig.bodyGroup.add(this.ualConductor.root);
+        this.ualConductor.root.position.copy(this.vehicleRig.conductorAnchor);
+        this.ualConductor.root.rotation.set(0, Math.PI * 0.45, 0);
+      }
+    }
+    if (this.mixamoConductor) {
+      if (!spec.requiresConductor || this.ualConductor) {
         this.mixamoConductor.root.visible = false;
       } else {
         this.mixamoConductor.root.visible = true;
@@ -1036,6 +1271,10 @@ export class LagosEngineController {
           removed.mixamoRig.root.parent?.remove(removed.mixamoRig.root);
           removed.mixamoRig.dispose();
         }
+        if (removed.ual) {
+          removed.ual.root.parent?.remove(removed.ual.root);
+          removed.ual.dispose();
+        }
         this.seatedPassengerRigs.splice(i, 1);
       }
     }
@@ -1060,7 +1299,19 @@ export class LagosEngineController {
       this.vehicleRig.bodyGroup.add(rig.root);
 
       let mixamoRig: LoadedMixamoCharacter | undefined;
-      if (this.mixamoLib) {
+      let ual: UalCharacter | undefined;
+      if (this.ualLibrary) {
+        ual = createUalCharacter(this.ualLibrary, {
+          shirt: p.shirtColor,
+          skin: p.skinTone,
+          gender: p.gender,
+          fit: 'cabin',
+        });
+        ual.root.position.set(anchor.x, anchor.y, anchor.z);
+        ual.play(i % 2 === 0 ? 'sitting' : 'sitting_talking');
+        this.vehicleRig.bodyGroup.add(ual.root);
+        rig.root.visible = false;
+      } else if (this.mixamoLib) {
         mixamoRig = instantiateMixamoCharacter(
           this.mixamoLib.sourceObject,
           this.mixamoLib.sourceReport,
@@ -1079,7 +1330,7 @@ export class LagosEngineController {
         stepMixamoCharacter(mixamoRig, i % 2 === 0 ? 'sitting' : 'sitting_talking', 0.016);
       }
 
-      this.seatedPassengerRigs.push({ id: p.id, rig, mixamoRig });
+      this.seatedPassengerRigs.push({ id: p.id, rig, mixamoRig, ual });
     }
   }
 
@@ -1266,9 +1517,13 @@ export class LagosEngineController {
     this.heldKeys.delete(e.code);
   };
 
+  private tabHidden = false;
+
   private onBlur = () => {
     this.heldKeys.clear();
     this.touchControls = { throttle: 0, brake: 0, steer: 0 };
+    this.tabHidden = document.hidden;
+    this.lastTimestamp = performance.now();
   };
 
   private onPointerDown = (e: PointerEvent) => {
@@ -1348,7 +1603,7 @@ export class LagosEngineController {
     const isSpectating = this.extState.phase === 'spectating';
 
     // Hitstop ticks down in real dt while sim physics pause briefly on heavy impact
-    let simDt = isPaused ? 0 : dt;
+    let simDt = isPaused || this.tabHidden ? 0 : dt;
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
       simDt = 0;
@@ -1432,6 +1687,37 @@ export class LagosEngineController {
           installedUpgrades: veh.installedUpgrades,
         });
 
+        const kekeEscape =
+          veh.classId === 'keke_napep'
+            ? kekeBridgeEscapePoint(this.physics.x, this.physics.z)
+            : null;
+        if (kekeEscape) {
+          this.physics.x = kekeEscape.x;
+          this.physics.z = kekeEscape.z;
+          this.physics.y = getRoadElevationAt(kekeEscape.x, kekeEscape.z);
+          this.physics.speedMps = 0;
+          if (this.elapsedSec - this.lastKekeBridgeSec > 8) {
+            this.lastKekeBridgeSec = this.elapsedSec;
+            this.sayConductor('Keke no fit enter Third Mainland or Carter. Stay on the mainland streets.');
+          }
+        }
+
+        const classSpec = VEHICLE_SPECS[veh.classId];
+        const barrier = resolveIslandBarrier({
+          x: this.physics.x,
+          z: this.physics.z,
+          prohibited: classSpec.prohibitedOnIslandRestricted,
+        });
+        if (barrier.blocked) {
+          this.physics.z = barrier.z;
+          this.physics.y = getRoadElevationAt(this.physics.x, barrier.z);
+          this.physics.speedMps = 0;
+          if (this.elapsedSec - this.lastRestrictionAlertSec > 20) {
+            this.lastRestrictionAlertSec = this.elapsedSec;
+            this.callbacks.onIslandRestrictionEntered();
+          }
+        }
+
         // Apply transforms, suspension pitch/roll, wheel spin, steering wheel & wipers
         this.vehicleRig.root.position.set(this.physics.x, this.physics.y, this.physics.z);
         this.vehicleRig.root.rotation.y = this.physics.heading;
@@ -1497,7 +1783,10 @@ export class LagosEngineController {
         }
 
         // Animate driver hands on steering wheel + seated passengers + conductor calling
-        if (this.mixamoDriver) {
+        if (this.ualDriver) {
+          this.ualDriver.play('driving');
+          this.ualDriver.update(simDt);
+        } else if (this.mixamoDriver) {
           stepMixamoCharacter(this.mixamoDriver, 'sitting', simDt, {
             steerInput: this.physics.steerAngle * 2,
             inVehicle: true,
@@ -1506,7 +1795,10 @@ export class LagosEngineController {
         } else if (this.driverRig) {
           updateHumanAnimation(this.driverRig, 'seated_driving', this.elapsedSec, this.physics.steerAngle * 2);
         }
-        if (this.mixamoConductor && this.mixamoConductor.root.visible) {
+        if (this.ualConductor && this.ualConductor.root.visible) {
+          this.ualConductor.play(this.doorOpen || Math.abs(this.physics.speedMps) < 4 ? 'sitting_talking' : 'sitting');
+          this.ualConductor.update(simDt);
+        } else if (this.mixamoConductor && this.mixamoConductor.root.visible) {
           const condAction: AnimationActionKey =
             this.doorOpen ? 'beckoning' : Math.abs(this.physics.speedMps) < 4 ? 'yelling' : 'standing';
           stepMixamoCharacter(this.mixamoConductor, condAction, simDt);
@@ -1517,7 +1809,10 @@ export class LagosEngineController {
         }
         for (let i = 0; i < this.seatedPassengerRigs.length; i++) {
           const entry = this.seatedPassengerRigs[i];
-          if (entry.mixamoRig) {
+          if (entry.ual) {
+            entry.ual.play(i % 2 === 0 ? 'sitting' : 'sitting_talking');
+            entry.ual.update(simDt);
+          } else if (entry.mixamoRig) {
             stepMixamoCharacter(entry.mixamoRig, i % 2 === 0 ? 'sitting' : 'sitting_talking', simDt);
           } else {
             updateHumanAnimation(entry.rig, 'seated_passenger', this.elapsedSec + i);
@@ -1546,17 +1841,6 @@ export class LagosEngineController {
           });
         }
 
-        // Check Yellow Danfo / Keke Island Restricted Zone violation!
-        const spec = VEHICLE_SPECS[veh.classId];
-        if (
-          spec.prohibitedOnIslandRestricted &&
-          isInIslandRestrictedZone(this.physics.x, this.physics.z) &&
-          this.elapsedSec - this.lastRestrictionAlertSec > 20
-        ) {
-          this.lastRestrictionAlertSec = this.elapsedSec;
-          this.callbacks.onIslandRestrictionEntered();
-        }
-
         // Contextual Agbero interaction when slowing down at major mainland parks
         if (
           loc.nearestNode.hasAgbero &&
@@ -1567,7 +1851,7 @@ export class LagosEngineController {
           this.lastAgberoAlertSec = this.elapsedSec;
           this.callbacks.onAgberoTriggered(loc.nearestNode.name);
         }
-      } else if (this.onFoot && (this.driverRig || this.mixamoDriver)) {
+      } else if (this.onFoot && (this.driverRig || this.mixamoDriver || this.ualDriver)) {
         // Walking outside the vehicle!
         const moveFwd = throttleKey - brakeKey;
         const turn = steerVal;
@@ -1578,7 +1862,10 @@ export class LagosEngineController {
           this.footPos.z += Math.cos(this.footHeading) * moveFwd * walkSpeed * simDt;
           this.footPos.y = getRoadElevationAt(this.footPos.x, this.footPos.z);
           this.footWalkPhase += simDt * (walkSpeed > 4 ? 11 : 7);
-          if (this.mixamoDriver) {
+          if (this.ualDriver) {
+            this.ualDriver.play(walkSpeed > 4 ? 'running' : 'walking');
+            this.ualDriver.update(simDt);
+          } else if (this.mixamoDriver) {
             stepMixamoCharacter(this.mixamoDriver, walkSpeed > 4 ? 'running' : 'walking', simDt);
           } else if (this.driverRig) {
             updateHumanAnimation(
@@ -1587,12 +1874,19 @@ export class LagosEngineController {
               this.footWalkPhase,
             );
           }
+        } else if (this.ualDriver) {
+          this.ualDriver.play('idle');
+          this.ualDriver.update(simDt);
         } else if (this.mixamoDriver) {
           stepMixamoCharacter(this.mixamoDriver, 'idle', simDt);
         } else if (this.driverRig) {
           updateHumanAnimation(this.driverRig, 'standing_idle', this.elapsedSec);
         }
-        const activeRoot = this.mixamoDriver ? this.mixamoDriver.root : this.driverRig!.root;
+        const activeRoot = this.ualDriver
+          ? this.ualDriver.root
+          : this.mixamoDriver
+            ? this.mixamoDriver.root
+            : this.driverRig!.root;
         activeRoot.position.copy(this.footPos);
         activeRoot.rotation.y = this.footHeading;
       }
@@ -1606,6 +1900,9 @@ export class LagosEngineController {
         if (this.conductorSpeechTimer <= 0) this.conductorSpeech = null;
       }
     }
+
+    this.syncRouteGuide();
+    if (isPlaying) this.dropPaidPassengersIfAtDestination();
 
     // 4. Update Lagos World (Lagoon canoes, traffic lights, wet asphalt, flood puddles, rain)
     this.world.update({
@@ -1655,9 +1952,41 @@ export class LagosEngineController {
         };
         this.callbacks.onPassengerBoarded(boarded);
       },
+      onCharterGroupBoarded: (members) => {
+        const boarded = members.map((actor, index) => ({
+          id: actor.id,
+          name: actor.name,
+          archetype: actor.archetype,
+          originNodeId: actor.nodeId,
+          destinationNodeId: actor.destinationNodeId,
+          destinationName: actor.destinationName,
+          fareNaira: actor.fareNaira,
+          farePaid: true,
+          tenderedNaira: actor.fareNaira,
+          mood: 'calm' as const,
+          seatIndex: this.extState.passengers.length + index,
+          state: 'seated' as const,
+          patience: actor.patience,
+          groupId: actor.groupId,
+          skinTone: actor.skinTone,
+          shirtColor: actor.shirtColor,
+          trouserColor: actor.trouserColor,
+          gender: actor.gender,
+        }));
+        this.callbacks.onCharterGroupBoarded(boarded);
+      },
+      onCharterGroupAborted: (groupId) => {
+        this.callbacks.onCharterGroupAborted(groupId);
+      },
     });
 
     // 5b. Step nearby Mixamo Lagos world NPCs (Workshop Mechanics & Ojota Traders)
+    for (const mechanic of this.ualMechanics) {
+      if (Math.hypot(px - mechanic.root.position.x, pz - mechanic.root.position.z) < 95) {
+        mechanic.play('fixing');
+        mechanic.update(simDt);
+      }
+    }
     for (const npc of this.mixamoWorldNpcs) {
       if (Math.hypot(px - npc.x, pz - npc.z) < 95) {
         stepMixamoCharacter(npc.rig, npc.action, simDt);
@@ -1732,10 +2061,12 @@ export class LagosEngineController {
       ).length;
 
       let nextWaypointDistanceM = 0;
+      let nextStreetName: string | null = null;
       if (this.extState.activeRoute) {
-        const dest = NODE_MAP[this.extState.activeRoute.destinationNodeId];
-        if (dest) {
-          nextWaypointDistanceM = Math.round(Math.hypot(px - dest.x, pz - dest.z) * 4.5);
+        const instruction = nextRouteInstruction(this.extState.activeRoute, px, pz);
+        if (instruction) {
+          nextWaypointDistanceM = instruction.distanceToTurnM;
+          nextStreetName = instruction.streetName;
         }
       }
 
@@ -1773,6 +2104,7 @@ export class LagosEngineController {
         passengersOnBoard: this.extState.passengers.length,
         vehicleCapacity: spec ? spec.capacity : 0,
         waitingAtNearbyStop: waitingNearby,
+        walkingToDoorCount: this.trafficSys.countWalkingToDoor(),
         nearestStopId: nearestBusStop?.id || 'ojota_park',
         nearestStopName: nearestBusStop?.name || 'Ojota Motor Park',
         distanceToNearestStopM,
@@ -1785,6 +2117,7 @@ export class LagosEngineController {
         conductorSpeech: this.conductorSpeech,
         activeRoute: this.extState.activeRoute,
         nextWaypointDistanceM,
+        nextStreetName,
         duelState: this.extState.duelState,
       });
     }
@@ -1902,8 +2235,48 @@ export class LagosEngineController {
     }
   }
 
+  private syncRouteGuide() {
+    const route = this.extState.activeRoute;
+    const nextId = route?.id ?? null;
+    if (this.routeGuide) {
+      const mat = this.routeGuide.material as THREE.LineBasicMaterial;
+      mat.opacity = 0.55 + Math.sin(this.elapsedSec * 3) * 0.2;
+    }
+    if (nextId === this.routeGuideId) return;
+    this.routeGuideId = nextId;
+    if (this.routeGuide) {
+      this.scene.remove(this.routeGuide);
+      this.routeGuide.geometry.dispose();
+      (this.routeGuide.material as THREE.Material).dispose();
+      this.routeGuide = null;
+    }
+    if (!route || route.nodeIds.length < 2) return;
+    const points: THREE.Vector3[] = [];
+    for (const nodeId of route.nodeIds) {
+      const node = NODE_MAP[nodeId];
+      if (!node) continue;
+      points.push(new THREE.Vector3(node.x, getRoadElevationAt(node.x, node.z) + 0.4, node.z));
+    }
+    if (points.length < 2) return;
+    const geometry = new THREE.BufferGeometry().setFromPoints(points);
+    const material = new THREE.LineBasicMaterial({
+      color: 0xf4b806,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.routeGuide = new THREE.Line(geometry, material);
+    this.routeGuide.frustumCulled = false;
+    this.scene.add(this.routeGuide);
+  }
+
   public dispose() {
     this.disposed = true;
+    if (this.routeGuide) {
+      this.scene.remove(this.routeGuide);
+      this.routeGuide.geometry.dispose();
+      (this.routeGuide.material as THREE.Material).dispose();
+      this.routeGuide = null;
+    }
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
     this.resizeObserver.disconnect();
@@ -1921,11 +2294,15 @@ export class LagosEngineController {
     this.world.dispose();
     this.driverRig?.dispose();
     this.mixamoDriver?.dispose();
+    this.ualDriver?.dispose();
+    this.ualConductor?.dispose();
+    this.ualMechanics.forEach((mechanic) => mechanic.dispose());
     this.conductorRig?.dispose();
     this.mixamoConductor?.dispose();
     this.seatedPassengerRigs.forEach((p) => {
       p.rig.dispose();
       p.mixamoRig?.dispose();
+      p.ual?.dispose();
     });
     this.mixamoWorldNpcs.forEach((n) => n.rig.dispose());
     this.mats.dispose();

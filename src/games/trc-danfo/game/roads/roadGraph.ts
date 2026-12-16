@@ -437,6 +437,18 @@ export function isInIslandRestrictedZone(x: number, z: number): boolean {
   return z >= 348 && x >= -120 && x <= 210;
 }
 
+/** Stop a prohibited vehicle on the mainland side of the island line and mark it for a LASTMA citation. */
+export function resolveIslandBarrier(params: {
+  x: number;
+  z: number;
+  prohibited: boolean;
+}): { x: number; z: number; blocked: boolean } {
+  if (!params.prohibited || !isInIslandRestrictedZone(params.x, params.z)) {
+    return { x: params.x, z: params.z, blocked: false };
+  }
+  return { x: params.x, z: 346, blocked: true };
+}
+
 /** Find nearest road node and edge to a world coordinate */
 export function findNearestLocation(x: number, z: number): {
   nearestNode: RoadNode;
@@ -492,6 +504,41 @@ export function pointToSegmentDistance(
   const projX = ax + t * vx;
   const projZ = az + t * vz;
   return Math.hypot(px - projX, pz - projZ);
+}
+
+/** A Keke may use mainland streets. Third Mainland and Carter are closed to it. */
+export function kekeTurnedBackFromBridge(params: {
+  vehicleClass: VehicleClassId;
+  x: number;
+  z: number;
+}): boolean {
+  if (params.vehicleClass !== 'keke_napep') return false;
+  const loc = findNearestLocation(params.x, params.z);
+  return loc.nearestEdge.roadType === 'bridge' && loc.distanceToEdge < 7;
+}
+
+function kekeCanLeaveAt(nodeId: string): boolean {
+  const node = NODE_MAP[nodeId];
+  if (!node || node.isIslandRestricted) return false;
+  return LAGOS_ROAD_EDGES.some((edge) => {
+    if (edge.from !== nodeId && edge.to !== nodeId) return false;
+    return edge.roadType !== 'bridge' && edge.roadType !== 'island_restricted';
+  });
+}
+
+/** Mainland end of the bridge a Keke has entered, so it is not left stranded on the span. */
+export function kekeBridgeEscapePoint(x: number, z: number): { x: number; z: number } | null {
+  if (!kekeTurnedBackFromBridge({ vehicleClass: 'keke_napep', x, z })) return null;
+  const loc = findNearestLocation(x, z);
+  const ends = [NODE_MAP[loc.nearestEdge.from], NODE_MAP[loc.nearestEdge.to]].filter(Boolean);
+  const legal = ends.filter((node) => kekeCanLeaveAt(node.id));
+  const pool = legal.length > 0 ? legal : ends;
+  pool.sort(
+    (a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z),
+  );
+  const target = pool[0];
+  if (!target) return null;
+  return { x: target.x, z: target.z };
 }
 
 /** Check whether a given vehicle class is restricted on an edge */
@@ -560,6 +607,9 @@ export function computeRoutePlan(params: {
       const congestion = Math.min(0.95, edge.baseTraffic * rushHourMultiplier);
       const flooded = Boolean(edge.floodProne && isFlooding);
       const restricted = isEdgeRestrictedForVehicle(edge, vehicleClass);
+      if (restricted) {
+        continue;
+      }
 
       const speedMps = (edge.speedLimitKmh / 3.6) * (1 - congestion * 0.55) * (flooded ? 0.55 : 1);
       let weight = lengthM / Math.max(3, speedMps);
@@ -568,9 +618,6 @@ export function computeRoutePlan(params: {
       }
       if (flooded) {
         weight *= 1.65;
-      }
-      if (restricted) {
-        weight += 400; // Heavily penalize restricted roads so legal routes win when available
       }
 
       const alt = dist[curr] + weight;
@@ -616,12 +663,7 @@ export function computeRoutePlan(params: {
   const hasCongestionWarning = steps.some((s) => s.congestionLevel > 0.72);
 
   let conductorNote = 'Road clear, Oga — steady cruise.';
-  if (hasRestrictionWarning) {
-    conductorNote =
-      vehicleClass === 'yellow_danfo'
-        ? 'Warning Oga! Yellow Danfo dey banned for Island restricted roads — LASTMA go impound am! Switch to White Korope.'
-        : 'Keke no fit climb major bridge expressway — stick to mainland streets or upgrade vehicle.';
-  } else if (hasFloodWarning) {
+  if (hasFloodWarning) {
     conductorNote = 'Heavy rain don flood low-lying gutter ahead — watch engine water level and slow down!';
   } else if (hasCongestionWarning) {
     conductorNote = 'Go-slow heavy for main expressway! Consider Anthony or Shomolu backstreet shortcut.';
@@ -640,5 +682,34 @@ export function computeRoutePlan(params: {
     hasFloodWarning,
     hasCongestionWarning,
     conductorNote,
+  };
+}
+
+/** Next street on an already computed route, based on the closest node to the driver. */
+export function nextRouteInstruction(
+  route: RoutePlan,
+  x: number,
+  z: number,
+): { streetName: string; distanceToTurnM: number } | null {
+  if (route.steps.length === 0 || route.nodeIds.length < 2) return null;
+  let closestIndex = 0;
+  let closest = Infinity;
+  for (let i = 0; i < route.nodeIds.length; i++) {
+    const node = NODE_MAP[route.nodeIds[i]];
+    if (!node) continue;
+    const distance = Math.hypot(x - node.x, z - node.z);
+    if (distance < closest) {
+      closest = distance;
+      closestIndex = i;
+    }
+  }
+  const step = route.steps[Math.min(closestIndex, route.steps.length - 1)];
+  if (!step) return null;
+  const target = NODE_MAP[step.toNodeId];
+  return {
+    streetName: step.streetName,
+    distanceToTurnM: target
+      ? Math.round(Math.hypot(x - target.x, z - target.z))
+      : step.distanceM,
   };
 }

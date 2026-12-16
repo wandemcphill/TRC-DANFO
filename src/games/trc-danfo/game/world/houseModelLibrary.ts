@@ -12,6 +12,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { publicModelUrl } from '../assets/publicAssetUrl';
 
 export type HouseGlbId = 'kanal_villa' | 'marla_duplex' | 'townhouse_30x40';
 
@@ -26,19 +27,19 @@ export const HOUSE_GLB_CATALOG: readonly HouseGlbSpec[] = [
   {
     id: 'kanal_villa',
     label: '1-Kanal Executive Villa',
-    url: '/assets/houses/1-kanal-house.glb',
+    url: publicModelUrl('houses/1-kanal-house'),
     targetFootprintM: 14.6,
   },
   {
     id: 'marla_duplex',
     label: '10-Marla Lagos Duplex',
-    url: '/assets/houses/10-marla-house.glb',
+    url: publicModelUrl('houses/10-marla-house'),
     targetFootprintM: 12.2,
   },
   {
     id: 'townhouse_30x40',
     label: '30x40 Multi-Storey House',
-    url: '/assets/houses/30x40-house.glb',
+    url: publicModelUrl('houses/30x40-house'),
     targetFootprintM: 10.4,
   },
 ] as const;

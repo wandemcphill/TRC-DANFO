@@ -261,6 +261,35 @@ export function bankCurrentDayCash(
 }
 
 /**
+ * Move protected savings into today's cash so the purse can make change.
+ * Once drawn, that amount can be stolen. The rest of the bank stays protected.
+ */
+export function withdrawChangeFloat(
+  economy: EconomyState,
+  amountNaira: number,
+  timeLabel: string,
+): { economy: EconomyState; withdrawnNaira: number } {
+  const withdrawn = Math.max(0, Math.min(economy.bankedSavings, Math.round(amountNaira)));
+  if (withdrawn <= 0) return { economy, withdrawnNaira: 0 };
+  return {
+    withdrawnNaira: withdrawn,
+    economy: {
+      ...economy,
+      bankedSavings: economy.bankedSavings - withdrawn,
+      currentDayCash: economy.currentDayCash + withdrawn,
+      ledger: appendLedger(economy, {
+        day: economy.currentDay,
+        timeLabel,
+        category: 'bank_withdrawal',
+        description: 'Drew change float from bank into today’s cash',
+        amountNaira: withdrawn,
+        balanceBucket: 'current_day_cash',
+      }),
+    },
+  };
+}
+
+/**
  * Purchase a commercial vehicle from the dealership using bankedSavings + currentDayCash.
  * Note: Players start with ₦480,000 and must buy their first Keke Napep (₦450,000).
  */
@@ -401,6 +430,32 @@ export function getEffectiveFuelPricePerLiter(
   return Math.round(station.basePricePerLiter * 1.42);
 }
 
+/** Deterministic scarcity: every third career day the cheap pumps run dry. */
+export function fuelScarcityForCareerDay(day: number): boolean {
+  return day > 0 && day % 3 === 0;
+}
+
+/** Litres a pump can pour: never more than the empty space in the tank. */
+export function fuelLitersThatFit(
+  requestedLiters: number,
+  currentLiters: number,
+  tankCapacity: number,
+): number {
+  const space = Math.round(Math.max(0, tankCapacity - currentLiters) * 10) / 10;
+  const asked = Math.round(Math.max(0, requestedLiters) * 10) / 10;
+  return Math.min(asked, space);
+}
+
+/** Cheap pumps (rank 1–2) sell nothing during scarcity. Black-market stock still sells. */
+export function fuelPumpSaleAllowed(params: {
+  priceRank: number;
+  scarcityActive: boolean;
+  blackMarket: boolean;
+}): boolean {
+  const pumpDry = params.scarcityActive && params.priceRank <= 2;
+  return !pumpDry || params.blackMarket;
+}
+
 /**
  * Roll over to a new career day: auto-banks remaining cash safely if player ends shift,
  * pays conductor daily wage if hired, and resets daily counters.
@@ -409,8 +464,10 @@ export function advanceCareerDay(
   economy: EconomyState,
   conductorDailyWage: number,
   timeLabel: string,
-): EconomyState {
+): { economy: EconomyState; wagePaid: boolean; wageShortfall: number } {
   let next = bankCurrentDayCash(economy, timeLabel).economy;
+  let wagePaid = conductorDailyWage <= 0;
+  let wageShortfall = 0;
   if (conductorDailyWage > 0) {
     const wageRes = recordOperatingExpense(
       next,
@@ -420,17 +477,26 @@ export function advanceCareerDay(
       timeLabel,
       true,
     );
-    next = wageRes.economy;
+    if (wageRes.ok) {
+      next = wageRes.economy;
+      wagePaid = true;
+    } else {
+      wageShortfall = Math.max(0, Math.round(conductorDailyWage));
+    }
   }
 
   const nextDay = next.currentDay + 1;
   const rolloverSeason = nextDay > next.seasonDaysTotal;
   return {
-    ...next,
-    currentDay: rolloverSeason ? 1 : nextDay,
-    seasonNumber: rolloverSeason ? next.seasonNumber + 1 : next.seasonNumber,
-    currentDayGross: 0,
-    currentDayExpenses: 0,
-    currentDayCash: 0,
+    economy: {
+      ...next,
+      currentDay: rolloverSeason ? 1 : nextDay,
+      seasonNumber: rolloverSeason ? next.seasonNumber + 1 : next.seasonNumber,
+      currentDayGross: 0,
+      currentDayExpenses: 0,
+      currentDayCash: 0,
+    },
+    wagePaid,
+    wageShortfall,
   };
 }

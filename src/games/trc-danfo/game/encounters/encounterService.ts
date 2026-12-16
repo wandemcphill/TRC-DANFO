@@ -61,9 +61,16 @@ export function evaluateGroupPickupEligibility(params: {
   vehicleClass: VehicleClassId;
   currentOccupancy: number;
   destinationIsIslandRestricted: boolean;
+  conductorHired?: boolean;
 }): { eligible: boolean; reason?: string } {
   const { groupSize, vehicleClass, currentOccupancy, destinationIsIslandRestricted } = params;
   const spec = VEHICLE_SPECS[vehicleClass];
+  if (spec.requiresConductor && !params.conductorHired) {
+    return {
+      eligible: false,
+      reason: `${spec.name} needs a hired conductor before a charter can board.`,
+    };
+  }
   const freeSeats = spec.capacity - currentOccupancy;
 
   if (freeSeats < groupSize) {
@@ -81,6 +88,22 @@ export function evaluateGroupPickupEligibility(params: {
   }
 
   return { eligible: true };
+}
+
+/**
+ * A charter is all-or-nothing on the road as well as on the seat count.
+ * The fare is taken only after every member has reached the door.
+ * If the vehicle pulls away while anyone is still walking, the whole group leaves and nothing is paid.
+ */
+export function resolveCharterBoarding(params: {
+  memberStates: Array<'walking' | 'seated'>;
+  vehicleMovedAway: boolean;
+}): 'walking' | 'boarded' | 'aborted' {
+  if (params.memberStates.length === 0) return 'aborted';
+  const anyoneStillWalking = params.memberStates.some((state) => state !== 'seated');
+  if (params.vehicleMovedAway && anyoneStillWalking) return 'aborted';
+  if (!anyoneStillWalking) return 'boarded';
+  return 'walking';
 }
 
 /**
@@ -130,6 +153,7 @@ export function createGroupOffer(params: {
   weather: WeatherType;
   conductor: ConductorProfile | null;
   currentSimSec: number;
+  freeSeats?: number;
   rng?: () => number;
 }): PassengerGroupOffer {
   const {
@@ -140,11 +164,13 @@ export function createGroupOffer(params: {
     weather,
     conductor,
     currentSimSec,
+    freeSeats,
     rng = Math.random,
   } = params;
 
   const spec = VEHICLE_SPECS[vehicleClass];
-  const groupSize = Math.min(spec.capacity, Math.max(3, Math.min(5, Math.floor(3 + rng() * 3))));
+  const seatCap = Math.min(spec.capacity, freeSeats ?? spec.capacity);
+  const groupSize = Math.min(seatCap, Math.max(3, Math.min(5, Math.floor(3 + rng() * 3))));
   const distanceApprox = Math.hypot(destNode.x - originNode.x, destNode.z - originNode.z);
   const perHeadBase = Math.max(400, Math.round((350 + distanceApprox * 2.1) / 50) * 50);
   const standardFareNaira = perHeadBase * groupSize;
@@ -224,6 +250,19 @@ export function createAgberoEncounter(params: {
     negotiated: false,
     message: `${agberoName} steps beside your window at ${locationName}: "Oga driver! Drop ₦${baseLevy.toLocaleString()} loading ticket before you commot!"`,
   };
+}
+
+/**
+ * Escape cannot waive a park levy, a robbery, or a LASTMA stop.
+ * Fuel, repair, and charter dialogs can close. With nothing open, Escape pauses.
+ */
+export function pauseKeyOnEncounter(
+  kind: ActiveEncounter['kind'] | null,
+): 'hold' | 'dismiss' | 'toggle_pause' {
+  if (kind === 'agbero') return 'hold';
+  if (kind === 'robbery' || kind === 'enforcement') return 'toggle_pause';
+  if (kind) return 'dismiss';
+  return 'toggle_pause';
 }
 
 /**

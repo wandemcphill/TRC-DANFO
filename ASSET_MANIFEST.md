@@ -59,16 +59,39 @@ All supplied original Mixamo `.fbx` and `.zip` files were pulled from `https://g
 ## 2. Supplied 3D GLB Vehicle Fleet & Lagos Traffic Models (19 Models Preserved & Verified)
 All 19 supplied `.glb` vehicle models from `https://github.com/wandemcphill/TRC-DANFO.git` are preserved untouched in `/public/assets/vehicles/`, normalized via `vehicleModelLibrary.ts` (`GLTFLoader` + uniform Lagos-scale length normalization + flush road grounding at `y = 0.01`), cached once per model, and visually verified in headless Chromium:
 - **Player Commercial Fleet (4 Models)**:
-  - `keke-napep.glb` (`2.65 m`) — Playable Keke Napep (open hollow cabin with Mixamo driver seated cleanly on front cushion) + AI Keke traffic
-  - `korope-bus.glb` (`3.35 m`) — Playable White Korope Minibus + AI Korope traffic
-  - `lagos-danfo-bus.glb` (`4.85 m`) — Playable Yellow Lagos Danfo (with roof rack), Title Screen showcase hero Danfo + AI Danfo traffic
-  - `city-transit-bus.glb` (`8.40 m`) — Playable Lagos City Transit Bus + AI BRT/Transit traffic
+  - `keke-napep.glb` (`2.65 m`) — Playable Keke Napep + AI Keke traffic. **Upgraded 15 Dec 2026** to Mint CC0 [Nigerian Keke Tricycle](https://mint.gg/free-3d-models/nigerian-keke-tricycle) (replaced prior Auto Rickshaw mesh).
+  - `korope-bus.glb` (`3.35 m`) — Playable White Korope Minibus + AI Korope traffic. **Upgraded 15 Dec 2026** to Mint CC0 [Passenger Minibus](https://mint.gg/free-3d-models/passenger-minibus) (replaced Compact Boxy Minivan stand-in).
+  - `lagos-danfo-bus.glb` (`4.85 m`) — Playable Yellow Lagos Danfo (with roof rack), Title Screen showcase hero Danfo + AI Danfo traffic (already Mint Lagos Danfo Bus, byte-identical)
+  - `city-transit-bus.glb` (`8.40 m`) — Playable Lagos City Transit Bus + AI BRT/Transit traffic (already Mint City Transit Bus, byte-identical)
 - **Lagos Road Traffic Variety (15 Additional Models)**:
   - Buses & Trucks: `indian-tourist-bus.glb` (`8.20 m`), `yellow-school-bus.glb` (`8.10 m`), `green-garbage-truck.glb` (`6.80 m`)
   - Two-Wheelers: `blue-motocross-bike.glb` (`2.15 m`, Okada), `classic-roadster-bicycle.glb` (`1.85 m`)
-  - Cars, SUVs & Exotics: `champagne-gold-suv.glb`, `champagne-luxury-sedan.glb`, `green-sedan-car.glb`, `burgundy-coupe-car.glb`, `1940s-convertible-coupe.glb`, `1960s-british-roadster.glb`, `black-sports-car.glb`, `blue-sports-car.glb`, `1990s-supercar.glb`, `cyberpunk-sports-car.glb`
+  - Cars & SUVs: `champagne-gold-suv.glb`, `champagne-luxury-sedan.glb`, `green-sedan-car.glb`, `burgundy-coupe-car.glb`, `beige-sedan-car.glb`, `cream-hatchback-car.glb`, `black-sports-car.glb`, `blue-sports-car.glb`, `1990s-family-sedan.glb`, `black-city-taxi.glb`
+  - **Car upgrades 15 Dec 2026**: replaced classic convertible / roadster / supercar / cyberpunk meshes with Mint CC0 everyday Lagos traffic (beige sedan, cream hatchback, 1990s family sedan, black city taxi). VI sports cars kept.
 
-## 3. Procedural World Materials, Billboards & Web Audio
+### Fleet / human upgrade audit (15 Dec 2026)
+| Asset | Upgrade available? | Action |
+| --- | --- | --- |
+| Keke Napep | Yes — Mint Nigerian Keke Tricycle | Already wired |
+| Korope | Yes — Mint Passenger Minibus (best Lagos-adjacent minibus) | Already wired |
+| Yellow Danfo / City Transit buses | Already best Mint Lagos meshes | No change |
+| Other buses (tourist / school) | Mint peers exist; current catalog already Mint-class | No change |
+| Cars | Yes — everyday sedans/taxi beat exotic stand-ins | Wired (4 replacements above) |
+| Humans (animated roles) | No usable rigged upgrade — Mint African/Nigerian humans are **static** (no skeleton) | Keep Mixamo `Idle Transition (1).fbx` + clips |
+| Humans (park atmosphere) | Yes — Mint Nigerian Agbada / Ankara / young man / Kente as static crowd | Wired under `characters/static/` via `suppliedWorldProps.ts` |
+
+## 3. Houses, Surulere, fuel stations, and the garage
+
+Extracted and requested by the running game on 15 Dec 2026:
+
+- `public/assets/houses/1-kanal-house.glb`, `10-marla-house.glb`, `30x40-house.glb` from the repo-root `houses.zip`. The browser transferred the full files. Licence: supplied with the project; no separate licence file was in the zip.
+- `public/assets/world/surulere/` is the Naija Surulere Free Pack (Melange Studio Games). The marketplace listing holds the licence; this repo does not restate a licence the pack did not include. The four placed houses are the Compound_LivedIn FBX (yard and lived-in detail) rather than the empty HouseOnly shells. A generator, water tank, and tyre-block divider sit off the carriageway with the palm, shrub, street sign, open drain, and zebra. `suppliedWorldProps.ts` loads them. House textures that arrive without a `.fbm` folder are rewritten into `NG_{house}_{variant}.fbm`.
+- Fuel GLBs and `two-bay-repair-garage.glb` sit beside the seven branded forecourts and the Ojota mechanic bay. `stop-sign.glb` is credited in-file to vinish.dev, CC BY 4.0.
+- Mint CC0 industrial pack under `public/assets/world/industrial/` (warehouses, factories, garages, cement plant, container terminal, substation, water tower) is placed off-carriageway via `suppliedWorldProps.ts`. Source: [Mint warehouses-factories-plants](https://mint.gg/free-3d-models/collection/warehouses-factories-plants).
+- Mint CC0 static Nigerian crowd fillers under `public/assets/characters/static/` (Agbada, Ankara, young man, Kente) placed at Ojota, Yaba/Sabo, Oyingbo, and Marina via `suppliedWorldProps.ts`. These do **not** replace Mixamo animated characters.
+- `public/assets/animations/universal/glb/UAL1_Standard.glb` is the Quaternius Universal Animation Library (CC0). It is loaded by `universalAnimationLibrary.ts` and played on its own mannequin for driving, sitting, walking, talking, and kneeling repair. The Unity FBX copies stay on disk as the source pack.
+
+## 4. Procedural World Materials, Billboards & Web Audio
 - **Procedural PBR Materials (`proceduralMaterials.ts`)**: Runtime `CanvasTexture` generators for Lagos asphalt (lane markings & bump map), wet reflective road surfaces, concrete bridge decks, commercial building facades, Lagos Lagoon water, yellow/black Danfo striping, and radial contact shadows.
 - **Physical 3D Advertising Billboards (`billboardSystem.ts`)**: 5 gantry & monopole 3D structures with live `CanvasTexture` and optional HTML5 `<video>` `VideoTexture` playback.
 - **Procedural Web Audio (`audioEngine.ts`)**: Zero external audio files — real-time Web Audio oscillators & filtered noise for vehicle engines, dual-tone Lagos horn, rain ambience, fare chime, and collision thud.

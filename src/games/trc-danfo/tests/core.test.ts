@@ -13,24 +13,34 @@ import {
   CAREER_STARTING_CAPITAL_NAIRA,
   CONDUCTOR_ROSTER,
   FUEL_STATIONS,
+  nearestOpenFuelStation,
   INITIAL_AD_CAMPAIGNS,
   MECHANIC_WORKSHOPS,
   VEHICLE_SPECS,
+  cargoDeadlineMissed,
+  vehicleCanHaulCargo,
 } from '../game/config/gameData';
 import {
   buildDropoffCrowdReaction,
   buildRouteCalloutReaction,
   calculateTenderedDenomination,
   computeCabinMoodSummary,
+  dropoffCompletesTrip,
   evaluateFareCollectionAction,
+  passengersReadyToAlight,
+  remainingSeats,
   formatTicketSerial,
 } from '../game/boarding/fareCollectionService';
 import {
   advanceCareerDay,
   applyRobberyLoss,
   bankCurrentDayCash,
+  withdrawChangeFloat,
   createInitialEconomyState,
   getEffectiveFuelPricePerLiter,
+  fuelLitersThatFit,
+  fuelPumpSaleAllowed,
+  fuelScarcityForCareerDay,
   purchaseVehicleTransaction,
   recordCargoPayout,
   recordFareCollection,
@@ -43,6 +53,7 @@ import {
   computeFuelGaugeMetrics,
   computeMechanicServiceQuotes,
   computeRoadsideAssistQuote,
+  roadsideJerrycanSale,
   findNearestMechanicWorkshop,
 } from '../game/maintenance/maintenanceService';
 import {
@@ -54,16 +65,24 @@ import {
   installVehicleUpgrade,
   useSparePartOnVehicle,
 } from '../game/maintenance/autoPartsService';
+import { ualClipForRole, ualFitScale } from '../game/characters/universalAnimationLibrary';
 import {
   calculatePassengerDemand,
   checkIslandRestrictionViolation,
+  createGroupOffer,
   computeContextualRobberyRisk,
   evaluateGroupPickupEligibility,
+  pauseKeyOnEncounter,
+  resolveCharterBoarding,
 } from '../game/encounters/encounterService';
 import {
   computeRoutePlan,
+  nextRouteInstruction,
   getRoadElevationAt,
   isInIslandRestrictedZone,
+  kekeBridgeEscapePoint,
+  kekeTurnedBackFromBridge,
+  resolveIslandBarrier,
   LAGOS_ROAD_NODES,
   NODE_MAP,
 } from '../game/roads/roadGraph';
@@ -72,6 +91,8 @@ import {
   formatWorldClock,
   getRoadSurfacePhysics,
   getTimePhase,
+  shouldAcceptWorldClock,
+  weatherForCareerHour,
 } from '../game/clock/worldClock';
 import * as THREE from 'three';
 import {
@@ -92,6 +113,7 @@ import {
   createFreshCareerSave,
   CURRENT_SAVE_SCHEMA_VERSION,
   migrateCareerSave,
+  newerCareerSave,
 } from '../game/persistence/saveService';
 import {
   createVerifiedLocalDevelopmentBridge,
@@ -138,6 +160,14 @@ test('Strict Robbery Protection Invariant: robbery NEVER touches bankedSavings o
   assert.equal(robRes.economy.currentDayCash, 0);
   // NON-NEGOTIABLE: Banked savings and historical earnings MUST remain strictly unchanged
   assert.equal(robRes.economy.bankedSavings, bankedBefore + 20_000);
+  const drawn = withdrawChangeFloat(robRes.economy, 5_000, '22:00');
+  assert.equal(drawn.withdrawnNaira, 5_000);
+  assert.equal(drawn.economy.currentDayCash, 5_000);
+  assert.equal(drawn.economy.bankedSavings, robRes.economy.bankedSavings - 5_000);
+  const robbedFloat = applyRobberyLoss(drawn.economy, 1, '22:10', 'Float taken');
+  assert.equal(robbedFloat.stolenNaira, 5_000);
+  assert.equal(robbedFloat.economy.currentDayCash, 0);
+  assert.equal(robbedFloat.economy.bankedSavings, drawn.economy.bankedSavings);
   assert.equal(robRes.economy.historicalEarnings, historicalEarningsBefore);
 });
 
@@ -160,8 +190,12 @@ test('Connected Lagos road graph routes Ojota -> Marina via bridges and enforces
     weather: 'clear',
     rushHourMultiplier: 1.0,
   });
-  assert.ok(routeDanfo);
-  assert.equal(routeDanfo.steps.some((s) => s.isRestrictedForVehicle), true);
+  assert.equal(routeDanfo, null);
+
+  const ojota = NODE_MAP['ojota_park'];
+  const instruction = nextRouteInstruction(routeKorope, ojota.x, ojota.z);
+  assert.equal(instruction?.streetName, 'Ikorodu Road (Ojota–Maryland)');
+  assert.ok((instruction?.distanceToTurnM || 0) > 0);
 
   // Bridge elevations rise above Lagos Lagoon at mid-span
   const tmbElev = getRoadElevationAt(118, 225);
@@ -182,6 +216,57 @@ test('Connected Lagos road graph routes Ojota -> Marina via bridges and enforces
   });
   assert.ok(danfoViolation && danfoViolation.fineNaira >= 20_000);
   assert.equal(koropeViolation, null);
+  assert.equal(pauseKeyOnEncounter('agbero'), 'hold');
+  assert.equal(pauseKeyOnEncounter('enforcement'), 'toggle_pause');
+  assert.equal(pauseKeyOnEncounter('fuel_station'), 'dismiss');
+  assert.equal(pauseKeyOnEncounter(null), 'toggle_pause');
+  const blocked = resolveIslandBarrier({ x: 20, z: 360, prohibited: true });
+  assert.equal(blocked.blocked, true);
+  assert.equal(blocked.z, 346);
+  assert.equal(isInIslandRestrictedZone(blocked.x, blocked.z), false);
+  const allowed = resolveIslandBarrier({ x: 20, z: 360, prohibited: false });
+  assert.equal(allowed.blocked, false);
+  assert.equal(allowed.z, 360);
+  assert.equal(kekeTurnedBackFromBridge({ vehicleClass: 'keke_napep', x: 118, z: 225 }), true);
+  assert.equal(kekeTurnedBackFromBridge({ vehicleClass: 'yellow_danfo', x: 118, z: 225 }), false);
+  assert.equal(kekeTurnedBackFromBridge({ vehicleClass: 'keke_napep', x: 0, z: -190 }), false);
+  assert.equal(
+    computeRoutePlan({
+      fromNodeId: 'anthony_jct',
+      toNodeId: 'marina_cms',
+      vehicleClass: 'yellow_danfo',
+      weather: 'clear',
+      rushHourMultiplier: 1,
+    }),
+    null,
+  );
+  assert.ok(
+    computeRoutePlan({
+      fromNodeId: 'anthony_jct',
+      toNodeId: 'marina_cms',
+      vehicleClass: 'white_korope',
+      weather: 'clear',
+      rushHourMultiplier: 1,
+    }),
+  );
+  const escape = kekeBridgeEscapePoint(118, 225);
+  assert.ok(escape);
+  assert.equal(escape?.x, 118);
+  assert.equal(escape?.z, 95);
+  assert.equal(
+    kekeTurnedBackFromBridge({ vehicleClass: 'keke_napep', x: escape!.x, z: escape!.z }),
+    false,
+  );
+  assert.equal(kekeTurnedBackFromBridge({ vehicleClass: 'keke_napep', x: -45, z: 190 }), false);
+});
+
+test('Universal Animation Library clips map onto the roles that need them', () => {
+  assert.equal(ualClipForRole('driving'), 'Driving_Loop');
+  assert.equal(ualClipForRole('sitting_talking'), 'Sitting_Talking_Loop');
+  assert.equal(ualClipForRole('fixing'), 'Fixing_Kneeling');
+  assert.equal(ualClipForRole('walking'), 'Walk_Loop');
+  assert.ok(ualFitScale('male', 'cabin') < ualFitScale('male', 'street'));
+  assert.ok(ualFitScale('female', 'street') < ualFitScale('male', 'street'));
 });
 
 test('Passenger demand scales with rush hour & rain; group pickup enforces all-or-nothing seats', () => {
@@ -211,13 +296,46 @@ test('Passenger demand scales with rush hour & rain; group pickup enforces all-o
   });
   assert.equal(kekeReject.eligible, false);
 
+  const danfoWithoutConductor = evaluateGroupPickupEligibility({
+    groupSize: 5,
+    vehicleClass: 'yellow_danfo',
+    currentOccupancy: 4,
+    destinationIsIslandRestricted: false,
+    conductorHired: false,
+  });
+  assert.equal(danfoWithoutConductor.eligible, false);
   const danfoAccept = evaluateGroupPickupEligibility({
     groupSize: 5,
     vehicleClass: 'yellow_danfo',
     currentOccupancy: 4,
     destinationIsIslandRestricted: false,
+    conductorHired: true,
   });
   assert.equal(danfoAccept.eligible, true);
+  const fitted = createGroupOffer({
+    originNode: ojota,
+    destNode: NODE_MAP['yaba_sabo'],
+    vehicleClass: 'yellow_danfo',
+    timePhase: 'day',
+    weather: 'clear',
+    conductor: null,
+    currentSimSec: 10,
+    freeSeats: 3,
+    rng: () => 0.99,
+  });
+  assert.equal(fitted.groupSize, 3);
+  assert.equal(
+    resolveCharterBoarding({ memberStates: ['seated', 'walking'], vehicleMovedAway: false }),
+    'walking',
+  );
+  assert.equal(
+    resolveCharterBoarding({ memberStates: ['seated', 'seated'], vehicleMovedAway: false }),
+    'boarded',
+  );
+  assert.equal(
+    resolveCharterBoarding({ memberStates: ['seated', 'walking'], vehicleMovedAway: true }),
+    'aborted',
+  );
 
   // Contextual robbery risk rises at night in heavy rain with suspiciously high fare, but stays < 1.0
   const risk = computeContextualRobberyRisk({
@@ -242,6 +360,12 @@ test('Fuel scarcity & NPC black-market fuel pricing scale accurately across the 
   const scarcityBlackMarket = getEffectiveFuelPricePerLiter(nigerianOil, true, true);
   assert.ok(scarcityPump > normalPrice * 1.3);
   assert.ok(scarcityBlackMarket >= normalPrice * 2.5);
+  assert.equal(fuelPumpSaleAllowed({ priceRank: 1, scarcityActive: true, blackMarket: false }), false);
+  assert.equal(fuelPumpSaleAllowed({ priceRank: 1, scarcityActive: true, blackMarket: true }), true);
+  assert.equal(fuelPumpSaleAllowed({ priceRank: 4, scarcityActive: true, blackMarket: false }), true);
+  assert.equal(fuelLitersThatFit(2, 10.2, 12), 1.8);
+  assert.equal(fuelLitersThatFit(10, 2, 12), 10);
+  assert.equal(fuelLitersThatFit(5, 12, 12), 0);
 });
 
 test('Continuous Day -> Twilight (17:30-19:00) -> Night clock and wet weather traction physics', () => {
@@ -260,6 +384,13 @@ test('Continuous Day -> Twilight (17:30-19:00) -> Night clock and wet weather tr
   const dryGrip = getRoadSurfacePhysics('clear', false).tractionFactor;
   const floodGrip = getRoadSurfacePhysics('heavy_rain', true).tractionFactor;
   assert.ok(floodGrip < dryGrip * 0.65);
+  assert.equal(weatherForCareerHour(2, 14), 'light_rain');
+  assert.equal(weatherForCareerHour(3, 16), 'heavy_rain');
+  assert.equal(weatherForCareerHour(1, 19), 'clear');
+  assert.equal(weatherForCareerHour(1, 11), null);
+  assert.equal(shouldAcceptWorldClock(100.4, 100.0), false);
+  assert.equal(shouldAcceptWorldClock(8 * 60 + 30, 18 * 60 + 10), true);
+  assert.equal(shouldAcceptWorldClock(0.4, 1439), false);
 });
 
 test('Mixamo bone-prefix normalization, mixamorig9 retargeting, and empty Take 001 clip filtering work reliably', () => {
@@ -334,19 +465,79 @@ test('Save schema migration upgrades partial/legacy save data safely', () => {
   assert.equal(migrated.playerId, 'trc_99');
   assert.equal(migrated.weather, 'heavy_rain');
   assert.equal(migrated.economy.bankedSavings, CAREER_STARTING_CAPITAL_NAIRA);
+  assert.deepEqual(migrated.passengersOnBoard, []);
+  assert.equal(migrated.worldX, undefined);
+  const placed = migrateCareerSave(
+    { playerId: 'trc_99', worldX: 12.5, worldZ: -40, worldHeading: 1.2 },
+    'fallback',
+  );
+  assert.equal(placed.worldX, 12.5);
+  assert.equal(placed.worldZ, -40);
+  assert.equal(placed.worldHeading, 1.2);
+  const freshCargo = createFreshCareerSave('cargo_driver');
+  assert.ok((freshCargo.cargoContracts || []).length > 0);
+  const cleared = migrateCareerSave({ playerId: 'cargo_driver', cargoContracts: [] }, 'cargo_driver');
+  assert.deepEqual(cleared.cargoContracts, []);
+  assert.equal(freshCargo.activeRoute, null);
+  const withRoute = migrateCareerSave(
+    {
+      playerId: 'cargo_driver',
+      activeRoute: { nodeIds: ['ojota_park', 'maryland_jct'], destinationName: 'Maryland' },
+    },
+    'cargo_driver',
+  );
+  assert.equal(withRoute.activeRoute?.destinationName, 'Maryland');
 
   // Career day rollover auto-banks remaining cash and pays conductor wage
   let econ = createInitialEconomyState();
   econ = recordFareCollection(econ, 15_000, 'Day 1 fares', '17:00', 5);
-  const day2 = advanceCareerDay(econ, 3_500, '00:00');
+  const rolled = advanceCareerDay(econ, 3_500, '00:00');
+  const day2 = rolled.economy;
+  assert.equal(rolled.wagePaid, true);
+  assert.equal(rolled.wageShortfall, 0);
   assert.equal(day2.currentDay, 2);
   assert.equal(day2.currentDayCash, 0);
   assert.equal(day2.bankedSavings, 480_000 + 15_000 - 3_500);
+  const broke = advanceCareerDay(
+    { ...createInitialEconomyState(), bankedSavings: 0, currentDayCash: 1_000 },
+    3_500,
+    '00:00',
+  );
+  assert.equal(broke.wagePaid, false);
+  assert.equal(broke.wageShortfall, 3_500);
+  assert.equal(broke.economy.bankedSavings, 1_000);
+  assert.equal(broke.economy.currentDayCash, 0);
+  assert.equal(fuelScarcityForCareerDay(1), false);
+  assert.equal(fuelScarcityForCareerDay(2), false);
+  assert.equal(fuelScarcityForCareerDay(3), true);
+  assert.equal(fuelScarcityForCareerDay(day2.currentDay), false);
+  assert.equal(nearestOpenFuelStation(0, -190, false)?.id, 'fuel_nigerian_oil');
+  const duringScarcity = nearestOpenFuelStation(0, -190, true);
+  assert.ok(duringScarcity && duringScarcity.priceRank > 2);
+
+  const older = createFreshCareerSave('trc_99');
+  older.savedAtIso = '2026-01-01T00:00:00.000Z';
+  const newer = createFreshCareerSave('trc_99');
+  newer.savedAtIso = '2026-06-01T00:00:00.000Z';
+  newer.economy.bankedSavings = 120_000;
+  assert.equal(newerCareerSave(older, newer, 'trc_99')?.economy.bankedSavings, 120_000);
+  assert.equal(newerCareerSave(newer, null, 'trc_99')?.savedAtIso, newer.savedAtIso);
+  const foreign = createFreshCareerSave('someone_else');
+  foreign.savedAtIso = '2026-12-01T00:00:00.000Z';
+  foreign.economy.bankedSavings = 9_000_000;
+  assert.equal(newerCareerSave(foreign, older, 'trc_99')?.playerId, 'trc_99');
+  assert.equal(newerCareerSave(foreign, null, 'trc_99'), null);
 });
 
 test('All Lagos nodes and 4 vehicle specs are defined with progressive pricing', () => {
   assert.ok(LAGOS_ROAD_NODES.length >= 10);
   assert.ok(VEHICLE_SPECS.keke_napep.priceNaira < VEHICLE_SPECS.white_korope.priceNaira);
+  assert.equal(vehicleCanHaulCargo('keke_napep', 'yellow_danfo'), false);
+  const pickedUpAt = new Date(0).toISOString();
+  assert.equal(cargoDeadlineMissed(pickedUpAt, 5 * 60 * 1000, 6), false);
+  assert.equal(cargoDeadlineMissed(pickedUpAt, 7 * 60 * 1000, 6), true);
+  assert.equal(cargoDeadlineMissed(undefined, 7 * 60 * 1000, 6), false);
+  assert.equal(vehicleCanHaulCargo('lagos_transit', 'keke_napep'), true);
   assert.ok(VEHICLE_SPECS.white_korope.priceNaira < VEHICLE_SPECS.yellow_danfo.priceNaira);
   assert.ok(VEHICLE_SPECS.yellow_danfo.priceNaira < VEHICLE_SPECS.lagos_transit.priceNaira);
 });
@@ -410,8 +601,44 @@ test('Interactive fare collection issues serial tickets, computes exact change, 
   assert.equal(exactRes.ok, true);
   assert.equal(exactRes.fareCollectedNaira, 350);
   assert.equal(exactRes.changeGivenNaira, 650);
+  const noFloat = evaluateFareCollectionAction({
+    passenger,
+    mode: 'issue_exact',
+    originName: 'Ojota Motor Park',
+    timeLabel: '08:20 AM',
+    ticketSequence: 12,
+    conductor: CONDUCTOR_ROSTER[0],
+    purseNaira: 0,
+  });
+  assert.equal(noFloat.ok, false);
+  assert.equal(noFloat.updatedPassenger.farePaid, false);
+  const withFloat = evaluateFareCollectionAction({
+    passenger,
+    mode: 'issue_exact',
+    originName: 'Ojota Motor Park',
+    timeLabel: '08:20 AM',
+    ticketSequence: 12,
+    conductor: CONDUCTOR_ROSTER[0],
+    purseNaira: 650,
+  });
+  assert.equal(withFloat.ok, true);
+  assert.equal(withFloat.fareCollectedNaira, 350);
   assert.equal(exactRes.ticket?.ticketNumber, 'LAG-YAB-0012');
   assert.equal(exactRes.updatedPassenger.farePaid, true);
+  const ready = passengersReadyToAlight(
+    [
+      { destinationNodeId: 'yaba_sabo', farePaid: true },
+      { destinationNodeId: 'yaba_sabo', farePaid: false },
+      { destinationNodeId: 'ojota_park', farePaid: true },
+    ],
+    'yaba_sabo',
+  );
+  assert.equal(ready.length, 1);
+  assert.equal(dropoffCompletesTrip({ x: 0, z: 0, destinationX: 10, destinationZ: 0 }), true);
+  assert.equal(dropoffCompletesTrip({ x: 0, z: 0, destinationX: 40, destinationZ: 0 }), false);
+  assert.equal(ready[0].farePaid, true);
+  assert.equal(remainingSeats(3, 1, 2), 0);
+  assert.equal(remainingSeats(14, 4, 3), 7);
   assert.equal(exactRes.reaction.sentiment, 'cheer');
   assert.ok(exactRes.moodDelta > 0);
 
@@ -489,6 +716,9 @@ test('Fuel Gauge, Engine Wear Meter & Roadside Mechanic Servicing stations compu
   const wearMetrics = computeEngineWearMetrics(wornVeh, 0.75, 40);
   assert.equal(wearMetrics.engineWearPercent, 74);
   assert.equal(wearMetrics.status, 'critical');
+  const stalled = computeEngineWearMetrics({ ...wornVeh, engineHealth: 4 }, 0.2, 0);
+  assert.equal(stalled.status, 'stalled');
+  assert.equal(stalled.statusLabel, 'Stalled');
   assert.equal(wearMetrics.sputterRisk, true);
   assert.ok(wearMetrics.engineTempC >= 105);
 
@@ -551,6 +781,21 @@ test('Fuel Gauge, Engine Wear Meter & Roadside Mechanic Servicing stations compu
     litersDelivered: roadsideQuote.jerrycanLiters,
   });
   assert.ok(fueled.fuelLiters > wornVeh.fuelLiters);
+
+  const almostFull = { ...veh, fuelLiters: 10.2 };
+  const partialCan = roadsideJerrycanSale(almostFull);
+  assert.equal(partialCan.liters, 1.8);
+  assert.ok(partialCan.costNaira < 3_300);
+  const { updatedVehicle: topped } = applyRoadsideAssistToVehicle({
+    vehicle: almostFull,
+    mode: 'jerrycan_fuel',
+    nearestWorkshop: nearest.workshop,
+    currentDay: 2,
+    costNaira: partialCan.costNaira,
+    litersDelivered: partialCan.liters,
+  });
+  assert.equal(topped.fuelLiters, 12);
+  assert.equal(roadsideJerrycanSale(topped).liters, 0);
 });
 
 test('Automobile Parts Shop, Upgrades, Dealership Trade-In & Live Vacant Billboards behave accurately', () => {

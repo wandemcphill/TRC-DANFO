@@ -22,7 +22,7 @@ import { getEffectiveFuelTankLiters, getVehicleUpgradeModifiers } from './autoPa
 export const MECHANIC_BAY_INTERACT_RADIUS_M = 17;
 
 export type FuelGaugeStatus = 'full' | 'normal' | 'low' | 'reserve' | 'empty';
-export type EngineWearStatus = 'optimal' | 'fair' | 'worn' | 'critical';
+export type EngineWearStatus = 'optimal' | 'fair' | 'worn' | 'critical' | 'stalled';
 
 export interface FuelGaugeMetrics {
   fuelRatio: number;
@@ -110,6 +110,15 @@ function roundTo50(naira: number): number {
   return Math.max(500, Math.round(naira / 50) * 50);
 }
 
+/** Litres a roadside jerrycan can actually pour in, and the price for that amount. */
+export function roadsideJerrycanSale(vehicle: OwnedVehicle): { liters: number; costNaira: number } {
+  const maxTank = getEffectiveFuelTankLiters(vehicle.classId, vehicle.installedUpgrades);
+  const missing = Math.max(0, maxTank - vehicle.fuelLiters);
+  const liters = missing >= 1 ? Math.min(5, Math.round(missing * 10) / 10) : 0;
+  const costNaira = liters > 0 ? roundTo50(1_200 + liters * 1_050) : 0;
+  return { liters, costNaira };
+}
+
 export function computeFuelGaugeMetrics(
   fuelLiters: number,
   vehicleClass: VehicleClassId,
@@ -190,7 +199,11 @@ export function computeEngineWearMetrics(
   let statusLabel = 'Healthy';
   let warningText: string | null = null;
 
-  if (engineWearPercent >= 68 || engineTempC >= 114) {
+  if (engineHealth <= 5) {
+    status = 'stalled';
+    statusLabel = 'Stalled';
+    warningText = 'Engine stalled — it will not move until a mechanic repairs it [M]';
+  } else if (engineWearPercent >= 68 || engineTempC >= 114) {
     status = 'critical';
     statusLabel = 'Overheating';
     warningText = 'Critical Engine Wear — Pull Into Nearest Mechanic Bay [M]';
@@ -395,10 +408,7 @@ export function computeRoadsideAssistQuote(
   );
   const canEmergencyPatch = vehicle.engineHealth < 74;
 
-  const maxTank = getEffectiveFuelTankLiters(vehicle.classId, vehicle.installedUpgrades);
-  const missingFuel = Math.max(0, maxTank - vehicle.fuelLiters);
-  const jerrycanLiters = missingFuel >= 1 ? Math.min(5, Math.ceil(missingFuel)) : 0;
-  const jerrycanCostNaira = jerrycanLiters > 0 ? roundTo50(1_200 + jerrycanLiters * 1_050) : 0;
+  const { liters: jerrycanLiters, costNaira: jerrycanCostNaira } = roadsideJerrycanSale(vehicle);
   const canDeliverFuel = jerrycanLiters > 0;
 
   const towToBayCostNaira = alreadyAtBay ? 0 : roundTo50(2_800 + calloutDistanceFee);
@@ -438,7 +448,7 @@ export function applyRoadsideAssistToVehicle(params: {
       id: `rsa_${currentDay}_${Date.now().toString(36)}_fuel`,
       day: currentDay,
       workshopName: `${nearestWorkshop.name} (Roadside)`,
-      workDone: `Emergency ${added.toFixed(0)}L Jerrycan Fuel Delivery`,
+      workDone: `Emergency ${added.toFixed(1)}L Jerrycan Fuel Delivery`,
       costNaira,
       conditionRestored: 0,
     };

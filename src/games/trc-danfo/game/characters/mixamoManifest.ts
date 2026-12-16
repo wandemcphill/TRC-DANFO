@@ -6,6 +6,8 @@
  * Every verified file was programmatically inspected with Three.js `FBXLoader` (65 Mixamo bones, 20/20 core match).
  */
 
+import { publicModelUrl } from '../assets/publicAssetUrl';
+
 export type CharacterRoleSlot =
   | 'player_driver'
   | 'conductor'
@@ -84,16 +86,16 @@ export const MIXAMO_CORE_BONES = [
 ] as const;
 
 /** Verified primary skinned Mixamo character file (FBX 7400+, 65 bones, 20/20 core match) */
-export const BUNDLED_MIXAMO_SKINNED_CHARACTER_PATH = '/assets/mixamo/raw/Idle Transition (1).fbx';
+export const BUNDLED_MIXAMO_SKINNED_CHARACTER_PATH = publicModelUrl('mixamo/raw/Idle Transition (1)', 'fbx');
 
 /** Preserved legacy FBX files from supplied packs that use FBX 6100 (unsupported by Three.js FBXLoader) */
 export const UNSUPPORTED_LEGACY_FBX_FILES = [
   {
-    path: '/assets/mixamo/packs/gestures/Y Bot.fbx',
+    path: publicModelUrl('mixamo/packs/gestures/Y Bot', 'fbx'),
     reason: 'Legacy binary FBX FileVersion 6100 (Three.js FBXLoader requires FBX 7000+); preserved untouched.',
   },
   {
-    path: '/assets/mixamo/packs/locomotion/Y Bot.fbx',
+    path: publicModelUrl('mixamo/packs/locomotion/Y Bot', 'fbx'),
     reason: 'Legacy binary FBX FileVersion 6100 (Three.js FBXLoader requires FBX 7000+); preserved untouched.',
   },
 ] as const;
@@ -182,7 +184,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'idle',
     label: 'Standing Idle',
-    expectedFilePath: '/assets/mixamo/packs/locomotion/idle.fbx',
+    expectedFilePath: publicModelUrl('mixamo/packs/locomotion/idle', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -193,7 +195,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'walking',
     label: 'Walking',
-    expectedFilePath: '/assets/mixamo/packs/locomotion/walking.fbx',
+    expectedFilePath: publicModelUrl('mixamo/packs/locomotion/walking', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -204,7 +206,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'running',
     label: 'Running',
-    expectedFilePath: '/assets/mixamo/packs/locomotion/running.fbx',
+    expectedFilePath: publicModelUrl('mixamo/packs/locomotion/running', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -215,7 +217,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'standing',
     label: 'Standing Alert / Waiting',
-    expectedFilePath: '/assets/mixamo/raw/Standing W_Briefcase Idle.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Standing W_Briefcase Idle', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig9',
@@ -226,7 +228,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'talking',
     label: 'Talking / Negotiating',
-    expectedFilePath: '/assets/mixamo/raw/Talking.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Talking', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -237,7 +239,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'yelling',
     label: 'Conductor Calling / Yelling',
-    expectedFilePath: '/assets/mixamo/raw/Yelling.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Yelling', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -248,7 +250,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'arguing',
     label: 'Standing Arguing (Agbero / Traffic)',
-    expectedFilePath: '/assets/mixamo/raw/Standing Arguing.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Standing Arguing', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -259,7 +261,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'gesturing',
     label: 'Hand Gesturing',
-    expectedFilePath: '/assets/mixamo/packs/gestures/happy hand gesture.fbx',
+    expectedFilePath: publicModelUrl('mixamo/packs/gestures/happy hand gesture', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -270,7 +272,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'angry_point',
     label: 'Traffic Official / Agbero Pointing',
-    expectedFilePath: '/assets/mixamo/raw/Angry Point.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Angry Point', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -281,7 +283,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'waving',
     label: 'Hailing / Waving Vehicle',
-    expectedFilePath: '/assets/mixamo/raw/Waving.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Waving', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig9',
@@ -292,7 +294,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'beckoning',
     label: 'Beckoning Passengers',
-    expectedFilePath: '/assets/mixamo/raw/Beckoning.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Beckoning', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig9',
@@ -303,7 +305,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'sitting',
     label: 'Seated Idle (Driver & Passengers)',
-    expectedFilePath: '/assets/mixamo/raw/Seated Idle.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Seated Idle', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig9',
@@ -314,7 +316,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'sitting_talking',
     label: 'Seated Talking (Passengers)',
-    expectedFilePath: '/assets/mixamo/raw/Sitting Talking.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Sitting Talking', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',
@@ -325,7 +327,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'entering_vehicle',
     label: 'Entering Seat (Stand To Sit)',
-    expectedFilePath: '/assets/mixamo/raw/Stand To Sit.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Stand To Sit', 'fbx'),
     mode: 'mixamo_clip',
     loop: false,
     sourcePrefix: 'mixamorig',
@@ -336,7 +338,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'exiting_vehicle',
     label: 'Exiting Seat (Sit To Stand)',
-    expectedFilePath: '/assets/mixamo/raw/Sit To Stand.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Sit To Stand', 'fbx'),
     mode: 'mixamo_clip',
     loop: false,
     sourcePrefix: 'mixamorig',
@@ -347,7 +349,7 @@ export const INITIAL_MIXAMO_ANIMATION_MANIFEST: MixamoAnimationManifestItem[] = 
   {
     action: 'looking_around',
     label: 'Look Around (Alertness)',
-    expectedFilePath: '/assets/mixamo/raw/Look Around.fbx',
+    expectedFilePath: publicModelUrl('mixamo/raw/Look Around', 'fbx'),
     mode: 'mixamo_clip',
     loop: true,
     sourcePrefix: 'mixamorig',

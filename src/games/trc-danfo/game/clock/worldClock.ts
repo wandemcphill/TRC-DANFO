@@ -181,6 +181,27 @@ export function evaluateWorldLighting(
   };
 }
 
+/**
+ * Scheduled weather changes. Returns null on hours that should leave the current sky alone,
+ * so a manual change is not overwritten every minute.
+ */
+/**
+ * React clock state lags the engine while driving. Only large jumps are player or save changes.
+ * A gap across midnight is the engine wrapping first; copying the old day back would rewind time.
+ */
+export function shouldAcceptWorldClock(engineMinutes: number, reactMinutes: number): boolean {
+  const drift = Math.abs(reactMinutes - engineMinutes);
+  if (drift > 1200) return false;
+  return drift > 2;
+}
+
+export function weatherForCareerHour(day: number, hour: number): WeatherType | null {
+  if (hour === 14) return day % 2 === 0 ? 'light_rain' : 'overcast';
+  if (hour === 16 && day % 3 === 0) return 'heavy_rain';
+  if (hour === 19) return 'clear';
+  return null;
+}
+
 /** Physics traction & braking factors derived from current weather and flood state */
 export function getRoadSurfacePhysics(weather: WeatherType, inFloodZone: boolean): {
   tractionFactor: number;

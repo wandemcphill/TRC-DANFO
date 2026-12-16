@@ -1,53 +1,66 @@
-# Test & Verification Report — TRC Danfo
+# Test Report — TRC Danfo
 
-**Date**: 2026-12-14  
-**Build Tooling**: Vite 8.3 · TypeScript (`tsc --noEmit`) · Node.js `node:test` (`tsx --test`) · Headless Chromium (`playwright-cli`, 1440×900)
+**Date:** 15 Dec 2026
 
----
+## Unit tests
 
-## 1. Automated Unit Tests (`src/games/trc-danfo/tests/core.test.ts`)
+`npx tsx --test src/games/trc-danfo/tests/core.test.ts`
 
-Command: `npx --yes tsx --test src/games/trc-danfo/tests/core.test.ts`  
-Result: **11 / 11 PASSED (0 failed)**
+**16 passed, 0 failed.**
 
-| # | Test Case | Result |
-| --- | --- | --- |
-| 1 | Career starts with ₦480,000 capital and zero free vehicles; Keke purchase (₦450k) leaves ₦30,000; Day-1 Danfo rejected | PASS |
-| 2 | **Strict Robbery Protection Invariant**: 100% robbery loss touches ONLY `currentDayCash`; `bankedSavings` & `historicalEarnings` unchanged | PASS |
-| 3 | Connected Lagos road graph routes Ojota → Marina via bridges, verifies Third Mainland & Carter mid-span elevations, and enforces LASTMA Yellow Danfo Island restrictions | PASS |
-| 4 | Passenger demand scales with rush hour & heavy rain; all-or-nothing group pickup rejects partial seat fits; contextual robbery risk bounded `< 0.9` | PASS |
-| 5 | 7 branded fuel stations ranked cheapest (`Nigerian Oil`) to highest (`Summit Petroleum`); scarcity & NPC black-market pricing scale accurately | PASS |
-| 6 | Continuous Day → Twilight (17:30–19:00) → Night clock lighting & wet/flood surface traction physics | PASS |
-| 7 | Mixamo bone-prefix normalization, `mixamorig9 → mixamorig` track retargeting, root `Hips.position` stripping & empty `Take 001` clip filtering | PASS |
-| 8 | Local Development `TRCPlatformBridge` enforces idempotency keys & `isDevelopmentData: true` | PASS |
-| 9 | Versioned save schema migration (`migrateCareerSave`) & career day rollover auto-banking + conductor wage deduction | PASS |
-| 10 | All 12 Lagos road nodes & 4 progressive vehicle classes validated | PASS |
-| 11 | Bundled 19-model GLB vehicle catalog & `normalizeGlbVehicleModel` scale, centering, and road grounding (`y = 0.01m`) | PASS |
+Covered: starting capital and Keke price, robbery protection, Ojota-to-Marina routing for Korope, Yellow Danfo refusal of island routes, bridge elevations, UAL clip/scale mapping, group pickup with conductor required for Danfo charters, fuel scarcity pricing, fuel litres-that-fit, roadside jerrycan partial tank pricing, twilight clock, Mixamo retargeting, local bridge idempotency, save migration, vehicle catalog, fare tickets, mechanic quotes, parts shop, and house GLB normalization.
 
----
+## Typecheck
 
-## 2. Static Analysis & Production Build
+- Danfo `npx tsc --noEmit`: pass (last clean run this session before late EncounterModal cleanup; re-run after large edits if needed).
+- TRC `npx tsc --noEmit --incremental false` after mounting the module: pass earlier in the session.
 
-- `npm run lint` (`tsc --noEmit`): **PASS — 0 errors**
-- `npm run build` (`vite build`): **PASS — clean production bundle**
+## Browser
 
----
+`http://127.0.0.1:3000/` rendered the title screen, canvas, and Start Career, with no Vite error overlay.
 
-## 3. Live Headless Chromium E2E & Visual Verification (1440×900 & 1280×720)
+`http://127.0.0.1:3000/?autostart=1` reached `document.body.dataset.state = playing` at Ojota on Ikorodu Road. The HUD showed Day 1, banked ₦30,000, passengers 0/3, fuel 10.2/12 L, gear N. That is the starter Keke purchase from ₦480,000.
 
-Verified across six visual inspection rounds via `playwright-cli`:
-- **Title Screen**: Live 3D Ojota / Ikorodu Road vista featuring the real `lagos-danfo-bus.glb` Yellow Danfo (roof rack, headlights, windows), Nigerian Oil station, Mixamo roadside characters, custom SVG TRC DANFO emblem, and crisp legibility.
-- **Career Onboarding & Dealership**: Confirmed `₦480,000` starting capital, strictly 0 owned vehicles, Yellow Danfo/Korope/Transit Bus disabled until affordable, Keke Napep purchasable for `₦450,000`.
-- **Live 3D Driving & Seated Mixamo Driver Inside `keke-napep.glb`**: Purchased Keke Napep spawns immediately with its real open-cabin GLB model, wheels grounded flush on asphalt, Mixamo driver seated squarely on the front yellow seat cushion inside the black canopy, instant camera snap on mode transitions, and balance updated to `₦30,000`.
-- **19-Model GLB Lagos Traffic**: Visually confirmed real GLB Danfo buses, Tourist/School/Transit buses, Keke Napeps, Koropes, SUVs, sedans, Okada motocross bikes, and LAWMA green garbage trucks driving cleanly along forward `+Z` right-hand lanes across Mainland and bridges.
-- **On-Foot Mixamo Driver & Lagos Street NPCs**: Visually confirmed natural standing idle pose on Ikorodu Road (zero T-pose), waving Ojota caller with cap, gesturing trader with headwrap, and workshop mechanic at Baba Ibeji Auto Clinic.
-- **Twilight & Heavy Rain Atmosphere**: Switching to `06:10 PM` Twilight + `Heavy Rain` transitions sky to dusk amber, activates `LIGHTS ON` vehicle headlights over wet reflective asphalt, illuminates 3D billboards, and renders 3D rain particles.
-- **IndexedDB Persistence**: Reloading the page cleanly restores `Continue Career` with `1 Vehicle` and `Banked ₦30,000`.
-- **Console Errors**: **0 runtime errors, 0 warnings, 0 failed `/assets/mixamo/` or `/assets/vehicles/` requests**.
+Clicked through: boarding three passengers, empty-purse change refusal, ask-for-small-money ticket (₦800 today’s cash), draw ₦2,000 change float (bank ₦28,000), pay ₦1,300 change on the next ticket. Lived-in Surulere Compound FBX files returned HTTP 200.
 
----
+## TRC host (unsigned)
 
-## 4. Supplied Asset Repository Verification (`wandemcphill/TRC-DANFO`)
+`npx next dev --webpack -p 3001` and later `npx next dev --turbopack -p 3001` in the TRC app:
 
-- **Mixamo Assets (`/public/assets/mixamo/`)**: All 34 raw `.fbx` files and 2 `.zip` packs (62 total `.fbx` files) preserved; 1 FBX 7400+ skinned character (`Idle Transition (1).fbx`, 65 bones), 59 verified animation-only FBX files (49 `mixamorig`, 10 `mixamorig9` retargeted), and 2 preserved legacy FBX 6100 `Y Bot.fbx` copies documented.
-- **GLB Vehicle Models (`/public/assets/vehicles/`)**: All 19 supplied `.glb` vehicle models preserved, inspected, normalized to Lagos real-world dimensions, and wired live into both the playable commercial fleet and Lagos AI road traffic.
+- `GET /danfo` returns HTML with meta refresh to `/auth?mode=login&next=/danfo` (Webpack and Turbopack).
+- `GET /api/danfo/wallet` returns `401` `{ "error": "Sign in required" }`.
+- `GET /assets/vehicles/lagos-danfo-bus.glb` and other sample GLBs return `200` from the in-repo `public/assets` copy.
+- Turbopack compiles `/danfo` after `next.config.ts` sets `turbopack.root` to the Desktop parent (game module remains a junction; assets are a real copy). Default `npm run dev` still uses Webpack.
+
+## TRC production build
+
+`npx next build` in TRC (15 Dec 2026) exited 0. Route table includes `ƒ /danfo` and `ƒ /api/danfo/{career,rankings,recipients,wallet}`.
+
+## Remote schema (career tables)
+
+Anon REST against the configured Supabase project (15 Dec 2026):
+
+- `GET /rest/v1/trc_danfo_careers` → `404` PostgREST `PGRST205` (table missing)
+- `GET /rest/v1/trc_danfo_season_results` → `404` PostgREST `PGRST205` (table missing)
+- `GET /rest/v1/profiles` → `401` `42501` permission denied for anon (table present)
+
+So cloud career/rankings are blocked until `20261307_trc_danfo_career.sql` is applied on that project. TRC `/api/danfo/career` and `/api/danfo/rankings` map PostgREST missing-table errors to `503` `{ code: "MIGRATION_REQUIRED" }`; the production bridge and in-game toast pass that code through. Public `GET /api/danfo/health` reports the same readiness without requiring sign-in.
+
+Live TRC `:3001` probe (15 Dec 2026 evening):
+
+- `GET /api/danfo/health` → `503 MIGRATION_REQUIRED`
+- Unsigned `/danfo` → auth redirect; `/api/danfo/{wallet,career,rankings,recipients}` → `401`
+- `GET /api/gifts/catalog` → `200` (12 live TRC gift items)
+- Upgraded fleet/crowd GLBs under `/assets/vehicles/*` and `/assets/characters/static/*` → `200`
+- Host re-check: `node scripts/verify-danfo-platform.mjs http://localhost:3001` (expect health READY after SQL)
+- Bridge payload contracts: `node scripts/smoke-danfo-bridge-contracts.mjs` (rankings/gift/career shapes)
+- Vite `:3000` re-proven `200` for `/?autostart=1` plus upgraded vehicle/crowd GLBs; core tests **16/16**
+- Headless Edge `scripts/smoke-autostart.mjs`: `playing`, banked **₦30,000**, Ojota fuel HUD; boarding desk opens with **Board All (3)** waiting; Operations hub opens; zero page errors
+- Headless Edge `scripts/smoke-play-loop.mjs` (partial under memory pressure): roadside mechanic modal opens/visible; full Board-All→seats still covered by unit tests + boarding desk proof above
+- Migration applied; `GET /api/danfo/health` → **200 READY**; `verify-danfo-platform.mjs` **11/11**
+- Signed-in proof (`tundeoni`): `scripts/smoke-danfo-signed-in.mjs` — `/danfo` opens, no migration banner, career/wallet/rankings **200**, cloud career PUT/GET round-trip **PASS**
+- Direct PostgREST RLS as signed-in user: career upsert/load + season rankings upsert/select **PASS**
+
+## Not claimed
+
+A signed-in click-through of the TRC `/danfo` route was not run — `.env.local` has only public Supabase keys (no test user / service role / Supabase CLI login). Duel, spectator, and billboard booking are not live TRC services.

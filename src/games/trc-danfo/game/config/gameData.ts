@@ -17,6 +17,30 @@ import type {
   VehicleSpec,
 } from '../../types';
 
+const VEHICLE_CLASS_RANK: Record<VehicleClassId, number> = {
+  keke_napep: 0,
+  white_korope: 1,
+  yellow_danfo: 2,
+  lagos_transit: 3,
+};
+
+/** A Keke cannot haul a Danfo-sized load. Larger classes can haul smaller contracts. */
+export function vehicleCanHaulCargo(vehicle: VehicleClassId, required: VehicleClassId): boolean {
+  return VEHICLE_CLASS_RANK[vehicle] >= VEHICLE_CLASS_RANK[required];
+}
+
+/** Delivery window is wall-clock minutes after pickup, so a reload does not reset it. */
+export function cargoDeadlineMissed(
+  pickedUpAtIso: string | undefined,
+  nowMs: number,
+  timeLimitMin: number,
+): boolean {
+  if (!pickedUpAtIso) return false;
+  const started = Date.parse(pickedUpAtIso);
+  if (Number.isNaN(started)) return false;
+  return nowMs - started > timeLimitMin * 60 * 1000;
+}
+
 /** Starting career capital: enough ONLY to buy the entry-level Keke Napep (₦450,000) + fuel reserve */
 export const CAREER_STARTING_CAPITAL_NAIRA = 480_000;
 
@@ -301,6 +325,25 @@ export const FUEL_STATIONS: FuelStationData[] = [
     isOpen: true,
   },
 ];
+
+/** Nearest station that still has petrol. Cheap pumps are skipped during scarcity. */
+export function nearestOpenFuelStation(
+  x: number,
+  z: number,
+  scarcityActive: boolean,
+): FuelStationData | null {
+  let best: FuelStationData | null = null;
+  let bestDistance = Infinity;
+  for (const station of FUEL_STATIONS) {
+    if (scarcityActive && station.priceRank <= 2) continue;
+    const distance = Math.hypot(station.x - x, station.z - z);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = station;
+    }
+  }
+  return best;
+}
 
 export const MECHANIC_WORKSHOPS: MechanicWorkshopData[] = [
   {

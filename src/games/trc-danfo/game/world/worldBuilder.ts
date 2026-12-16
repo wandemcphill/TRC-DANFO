@@ -33,6 +33,7 @@ import {
   preloadHouseGlbCatalog,
   type HouseGlbId,
 } from './houseModelLibrary';
+import { mountSuppliedWorldProps } from './suppliedWorldProps';
 
 export interface LagosWorldRuntime {
   obstacles: WorldObstacleBox[];
@@ -1079,6 +1080,7 @@ export function buildLagosWorld(
   scene.add(rainPoints);
 
   const nodeIndexLookup = new Map(LAGOS_ROAD_NODES.map((n, idx) => [n.id, idx]));
+  const suppliedProps = mountSuppliedWorldProps(scene);
 
   return {
     obstacles,
@@ -1155,6 +1157,7 @@ export function buildLagosWorld(
     },
     dispose() {
       worldDisposed = true;
+      suppliedProps.dispose();
       for (const m of houseMeshes) {
         scene.remove(m);
       }

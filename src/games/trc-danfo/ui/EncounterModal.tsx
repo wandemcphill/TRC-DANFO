@@ -1,7 +1,8 @@
 /**
  * TRC Danfo — Contextual In-World Encounter Modals
  * Handles Agbero Levies, All-or-Nothing Passenger Groups, Contextual Robbery (Protected Banked Accounting),
- * LASTMA Enforcement Violations, 7 Branded Fuel Stations (with Scarcity & Black-Market), and 3 Mechanic Workshops.
+ * LASTMA Enforcement Violations, and 7 Branded Fuel Stations (with Scarcity & Black-Market).
+ * Mechanic bay work uses RoadsideMechanicModal, not this overlay.
  */
 
 import React, { useState } from 'react';
@@ -10,11 +11,10 @@ import type {
   ConductorProfile,
   EconomyState,
   FuelStationData,
-  MechanicWorkshopData,
   OwnedVehicle,
 } from '../types';
 import { VEHICLE_SPECS } from '../game/config/gameData';
-import { getEffectiveFuelPricePerLiter } from '../game/economy/economyService';
+import { fuelLitersThatFit, getEffectiveFuelPricePerLiter } from '../game/economy/economyService';
 import { getEffectiveFuelTankLiters } from '../game/maintenance/autoPartsService';
 
 interface EncounterModalProps {
@@ -23,7 +23,6 @@ interface EncounterModalProps {
   activeVehicle: OwnedVehicle | null;
   hiredConductor: ConductorProfile | null;
   fuelStation?: FuelStationData;
-  mechanic?: MechanicWorkshopData;
   fuelScarcityActive: boolean;
   passengersCount: number;
   onClose: () => void;
@@ -35,7 +34,6 @@ interface EncounterModalProps {
   onRobberyResolve: (choice: 'cooperate' | 'distract' | 'checkpoint') => void;
   onEnforcementPay: (fineNaira: number) => void;
   onRefuel: (liters: number, isBlackMarket: boolean, useConductorErrand: boolean) => void;
-  onRepair: (part: 'engine' | 'tyres' | 'brakes' | 'full', cost: number) => void;
 }
 
 export const EncounterModal: React.FC<EncounterModalProps> = ({
@@ -44,7 +42,6 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
   activeVehicle,
   hiredConductor,
   fuelStation,
-  mechanic,
   fuelScarcityActive,
   passengersCount,
   onClose,
@@ -56,7 +53,6 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
   onRobberyResolve,
   onEnforcementPay,
   onRefuel,
-  onRepair,
 }) => {
   const [litersToBuy, setLitersToBuy] = useState(10);
 
@@ -257,11 +253,14 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
             activeVehicle.classId,
             activeVehicle.installedUpgrades,
           );
-          const maxNeeded = Math.max(0, Math.ceil(tankCapacity - activeVehicle.fuelLiters));
+          const spaceLiters = Math.round(Math.max(0, tankCapacity - activeVehicle.fuelLiters) * 10) / 10;
+          const sliderMax = Math.max(1, Math.ceil(spaceLiters));
           const pumpPrice = getEffectiveFuelPricePerLiter(fuelStation, fuelScarcityActive, false);
           const blackMarketPrice = getEffectiveFuelPricePerLiter(fuelStation, fuelScarcityActive, true);
           const dryDuringScarcity = fuelScarcityActive && fuelStation.priceRank <= 2;
-          const clampedLiters = Math.min(Math.max(1, litersToBuy), Math.max(1, maxNeeded));
+          const selectedLiters = Math.min(Math.max(1, litersToBuy), sliderMax);
+          const litersToFill = fuelLitersThatFit(selectedLiters, activeVehicle.fuelLiters, tankCapacity);
+          const litersLabel = Number.isInteger(litersToFill) ? String(litersToFill) : litersToFill.toFixed(1);
 
           return (
             <>
@@ -292,19 +291,19 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
                   </div>
                 </div>
 
-                {maxNeeded > 0 ? (
+                {spaceLiters > 0 ? (
                   <>
                     <div>
                       <label htmlFor="fuel-liters" className="flex justify-between text-xs text-neutral-300 mb-1">
                         <span>Select Fuel Quantity</span>
-                        <span className="font-mono-num font-bold">{clampedLiters} Liters</span>
+                        <span className="font-mono-num font-bold">{litersLabel} Liters</span>
                       </label>
                       <input
                         id="fuel-liters"
                         type="range"
                         min={1}
-                        max={Math.max(1, maxNeeded)}
-                        value={clampedLiters}
+                        max={sliderMax}
+                        value={selectedLiters}
                         onChange={(e) => setLitersToBuy(Number(e.target.value))}
                         className="w-full accent-[#f4b806]"
                       />
@@ -314,25 +313,25 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
                       {!dryDuringScarcity && (
                         <button
                           type="button"
-                          onClick={() => onRefuel(clampedLiters, false, false)}
+                          onClick={() => onRefuel(litersToFill, false, false)}
                           className="flex-1 py-2.5 px-3 rounded bg-[#f4b806] hover:bg-[#ffca28] text-neutral-950 font-bold text-xs cursor-pointer"
                         >
-                          Buy {clampedLiters}L (₦{(clampedLiters * pumpPrice).toLocaleString()})
+                          Buy {litersLabel}L (₦{(litersToFill * pumpPrice).toLocaleString()})
                         </button>
                       )}
                       {fuelScarcityActive && (
                         <button
                           type="button"
-                          onClick={() => onRefuel(clampedLiters, true, false)}
+                          onClick={() => onRefuel(litersToFill, true, false)}
                           className="flex-1 py-2.5 px-3 rounded bg-amber-800 hover:bg-amber-700 text-amber-100 font-bold text-xs cursor-pointer"
                         >
-                          NPC Black Market (₦{(clampedLiters * blackMarketPrice).toLocaleString()})
+                          NPC Black Market (₦{(litersToFill * blackMarketPrice).toLocaleString()})
                         </button>
                       )}
                       {hiredConductor && (
                         <button
                           type="button"
-                          onClick={() => onRefuel(clampedLiters, fuelScarcityActive, true)}
+                          onClick={() => onRefuel(litersToFill, dryDuringScarcity, true)}
                           className="w-full py-2 px-3 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-semibold border border-white/10 cursor-pointer"
                         >
                           Send {hiredConductor.nickname} on Jerrycan Fuel Errand (+₦1,200 tip)
@@ -358,72 +357,6 @@ export const EncounterModal: React.FC<EncounterModalProps> = ({
           );
         })()}
 
-        {/* 6. MECHANIC WORKSHOP BAY */}
-        {encounter.kind === 'mechanic' && mechanic && activeVehicle && (() => {
-          const engCost = Math.round((100 - activeVehicle.engineHealth) * 420 * mechanic.priceMultiplier);
-          const tyreCost = Math.round((100 - activeVehicle.tyreHealth) * 280 * mechanic.priceMultiplier);
-          const brakeCost = Math.round((100 - activeVehicle.brakeHealth) * 260 * mechanic.priceMultiplier);
-          const fullCost = Math.max(2_500, engCost + tyreCost + brakeCost);
-
-          return (
-            <>
-              <div className="px-5 py-3.5 bg-neutral-800 border-b border-white/10 flex items-center justify-between">
-                <div>
-                  <h3 className="font-display text-xl font-extrabold text-[#f4b806] uppercase">
-                    {mechanic.name}
-                  </h3>
-                  <p className="text-xs text-neutral-400">
-                    {mechanic.mechanicName} · {mechanic.specialty} · Quality{' '}
-                    {Math.round(mechanic.qualityRating * 100)}%
-                  </p>
-                </div>
-              </div>
-              <div className="p-5 space-y-3 text-xs font-mono-num">
-                {[
-                  { id: 'engine' as const, label: 'Engine Diagnostics & Tune', hp: activeVehicle.engineHealth, cost: Math.max(1500, engCost) },
-                  { id: 'tyres' as const, label: 'Tyres & Wheel Alignment', hp: activeVehicle.tyreHealth, cost: Math.max(1200, tyreCost) },
-                  { id: 'brakes' as const, label: 'Brake Pads & Hydraulics', hp: activeVehicle.brakeHealth, cost: Math.max(1200, brakeCost) },
-                ].map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-3 rounded bg-neutral-900 border border-white/10 flex items-center justify-between gap-3"
-                  >
-                    <div>
-                      <div className="font-sans font-semibold text-neutral-100">{item.label}</div>
-                      <div className="text-neutral-400">Condition: {Math.round(item.hp)}%</div>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={item.hp >= 99}
-                      onClick={() => onRepair(item.id, item.cost)}
-                      className="px-3.5 py-2 rounded bg-neutral-800 hover:bg-[#f4b806] hover:text-neutral-950 disabled:opacity-40 font-bold cursor-pointer"
-                    >
-                      Repair ₦{item.cost.toLocaleString()}
-                    </button>
-                  </div>
-                ))}
-
-                <div className="pt-2 flex items-center justify-between gap-3">
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-4 py-2 text-neutral-400 hover:text-white cursor-pointer"
-                  >
-                    Close Bay
-                  </button>
-                  <button
-                    type="button"
-                    disabled={activeVehicle.condition >= 99}
-                    onClick={() => onRepair('full', fullCost)}
-                    className="px-5 py-2.5 rounded bg-[#f4b806] hover:bg-[#ffca28] disabled:opacity-40 text-neutral-950 font-bold cursor-pointer"
-                  >
-                    Full Service Overhaul (₦{fullCost.toLocaleString()})
-                  </button>
-                </div>
-              </div>
-            </>
-          );
-        })()}
       </div>
     </div>
   );

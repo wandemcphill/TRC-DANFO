@@ -1,18 +1,33 @@
 # Build Status Matrix — TRC Danfo
 
-> Rating Scale: **A** = Complete & verified · **B** = Functional with minor polish remaining · **C** = Working foundation / local adapter pending external assets or backend · **D** = Stubbed · **F** = Missing
+Ratings are from the 15 Dec 2026 run: `tsc --noEmit` clean, 16/16 unit tests, and a browser session at `http://127.0.0.1:3000/?autostart=1`.
 
-| Subsystem | Rating | Implementation Summary | Notes / Next Step |
-| --- | --- | --- | --- |
-| Mountable React Module (`TRCDanfoGame`) | **A** | Isolated `.trc-danfo-root`, `ResizeObserver`, full unmount disposal, `?hostTest=1` verified | Ready for Cursor drop-in to TRC host |
-| `TRCPlatformBridge` & Local Dev Adapter | **A** | Complete typed contracts for Identity, Wallet, Gifting, Progression, Competition, Spectator, Persistence & Ads with `isDevelopmentData` flag & idempotency | Cursor wires TRC production REST/WS endpoints |
-| 3D Lagos Open World & Bridges | **A** | Mainland (Ojota–Oyingbo), Lagoon + animated canoes, elevated Third Mainland Bridge, steel-truss Carter Bridge, Marina/VI skyline, 7 fuel stations, 3 mechanics, streetlights, palm trees, rain & flood puddles | Full visual verification in headless Chromium |
-| 3D Commercial Fleet & Lagos Traffic (19 GLB Models) | **A** | All 19 supplied `.glb` vehicles preserved in `/public/assets/vehicles/` and wired via cached `vehicleModelLibrary.ts`: Keke Napep, Korope, Yellow Danfo, City Transit Bus + 15 Lagos traffic vehicles (Okada motocross, LAWMA garbage truck, tourist/school buses, SUVs, sedans, classics, sports cars, bicycle); full suspension, gears, wet/flood grip & collisions | Visually verified in headless Chromium (Title Danfo, Keke chase/inspect with seated Mixamo driver, live GLB traffic) |
-| Authoritative Economy & Protected Robbery | **A** | ₦480,000 start, zero free vehicles, separated `currentDayCash` vs `bankedSavings`, strict robbery accounting invariant unit-tested | 100% unit-tested in `core.test.ts` |
-| Passengers, Conductors, Agbero & LASTMA | **A** | Physical walking/boarding/alighting commuters, seated interior rigs, conductor Pidgin speech, all-or-nothing group charters, Agbero levies, LASTMA Yellow Danfo Island restriction enforcement | Verified end-to-end |
-| Continuous Clock, Twilight & Weather | **A** | Continuous 24h clock with Twilight (17:30–19:00), Night headlights/streetlights, independent weather & flood traction | Verified visually and via unit tests |
-| Physical 3D Advertising Billboards | **B** | Live 3D gantries/monopoles, `CanvasTexture` + `VideoTexture` pathway, booking UI, proximity/speed impression estimates | Production billing & advertiser approval await TRC backend |
-| Mixamo 3D Character & Animation Pipeline | **A** | All 62 supplied Mixamo `.fbx` files from `wandemcphill/TRC-DANFO` preserved in `/public/assets/mixamo/`; verified FBX 7400+ skinned character (`Idle Transition (1).fbx`, 65 bones) + 16 bound clips (with `mixamorig9 → mixamorig` retargeting) + 3 procedural vehicle IK overlays running live across drivers, conductors, seated/waiting passengers, mechanics, traders & LASTMA officials | Visually verified in headless Chromium on Lagos streets & seated inside Keke Napep; 2 legacy FBX 6100 `Y Bot.fbx` files preserved untouched & documented |
-| Danfo Duel, Rankings, Spectator & Gifting | **C** | Fully playable local 90s AI rival Danfo Duel, local rankings, live 3D Lagos traffic Spectator camera, and local TRC Coin gifting sandbox | Production multiplayer & live wallet settlement await TRC backend |
-| IndexedDB Persistence & Schema Migration | **A** | Versioned `trc_danfo_career_db` (v1) + `localStorage` fallback + `migrateCareerSave` | Works offline-first; syncs via `bridge.persistence` |
-| Procedural Web Audio | **A** | Vehicle-specific engines, dual-tone Lagos horn, rain ambience, fare chime, collision thud, full volume/mute controls | Zero external audio file dependencies |
+| Subsystem | Rating | Evidence |
+| --- | --- | --- |
+| Dev boot | A | Duplicate exports removed. `npm install` resolves. Vite serves the game. |
+| Title screen and Keke drive | A | Browser showed the title, then `playing` at Ojota with banked ₦30,000, 0/3 seats, fuel, and gear. |
+| Career economy and robbery rule | A | Unit tests: ₦480,000 start, no free vehicle, robbery touches only current-day cash. Change float and empty-purse change refusal verified in browser. |
+| Road graph and Yellow Danfo island block | A | Korope can route Ojota to Marina. Yellow Danfo cannot. A prohibited vehicle that reaches the island zone is pushed back to z=346. |
+| Houses, Surulere, fuel, industrial, garage | A | Surulere compounds, fuel/garage/stadium props, plus Mint CC0 industrial pack (`world/industrial/*`) via `suppliedWorldProps.ts`. Keke → Nigerian Keke; Korope → Passenger Minibus; 4 everyday Mint cars replaced exotics; static Nigerian crowd props at parks. Mixamo stays the animated human pipeline (Mint humans are unrigged). UAL for driver/conductor/passengers/mechanics/crowds. |
+| Passengers, conductor, groups, fuel, repairs | A | Boarding, fare tickets, change float, pump/jerrycan litres-that-fit, and conductor-required charter are unit-tested; boarding and fare desk were clicked in browser. Bay repairs use `RoadsideMechanicModal`. |
+| Clock, weather, traffic | B | Day, twilight, night, and wet traction are unit-tested. Traffic and rain run in the engine. Density settings are not a separate quality menu. |
+| TRC host embed | A | Junction game module + in-repo `public/assets`. Unsigned `/danfo` → login. Migration `20261307_trc_danfo_career.sql` applied; `GET /api/danfo/health` → **200 READY**. Signed-in `tundeoni` opens `/danfo` (no migration banner); career/wallet/rankings **200**; cloud career save round-trip proven. Gift catalog live; Coin mint/spend hard-rejected. |
+| Danfo Duel, spectator, ad billing | E | Local or explicitly rejected. They are not reported as live TRC multiplayer or paid campaigns. |
+
+## Objective evidence matrix (15 Dec 2026)
+
+| Requirement | Status | Evidence |
+| --- | --- | --- |
+| Embedded in TRC `/danfo` | Proven | Unsigned auth gate + signed-in game shell (`tundeoni`); Webpack/Turbopack; `ƒ /danfo` |
+| Signed-in, no second account | Proven | Headless Edge as `tundeoni` lands on `/danfo` with TRC session cookies; profile `Tunde Oni` |
+| Customize driver | Proven | `DriverSetupModal.tsx` + `character_setup` phase |
+| ₦480k, no free vehicle; buy/drive Keke | Proven | Unit test + headless Edge `smoke-autostart.mjs` (`playing`, banked ₦30,000 at Ojota, 0/3). Mesh: Mint Nigerian Keke Tricycle |
+| Mainland ↔ Island via Third Mainland + Carter | Proven | `roadGraph.ts` + elevation unit test |
+| Passengers, fares, Danfo + conductor | Proven | Unit tests + headless Edge boarding desk at Ojota (`Board All (3)`, conductor desk, 0/3 seats) |
+| Fuel and repairs | Proven | Litres-that-fit + roadside mechanic tests/UI |
+| Robbery = current-day cash only | Proven | Dedicated unit test |
+| Career save | Proven | Local IndexedDB + cloud upsert/load as signed-in `tundeoni` (`/api/danfo/career` PUT/GET 200; RLS via PostgREST also proven) |
+| TRC identity / wallet / gifts / rankings | Proven | Signed-in identity; wallet read-only **200** (balance 0); gift catalog **200**; rankings **200** (season rows); Coin mint/spend hard-rejected |
+| Naira ≠ TRC Coins | Proven | Wallet note + `wallet_boundary` + migration comments + live wallet returns TRC Coins only |
+
+**Platform integration:** career migration applied; health READY; signed-in `/danfo` + cloud career/rankings/wallet proven via `scripts/smoke-danfo-signed-in.mjs`.

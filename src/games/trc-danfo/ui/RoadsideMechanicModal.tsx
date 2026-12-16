@@ -469,8 +469,9 @@ export const RoadsideMechanicModal: React.FC<RoadsideMechanicModalProps> = ({
                             Emergency Fuel Jerrycan
                           </div>
                           <p className="text-xs text-neutral-400 mt-1">
-                            Runner delivers {roadsideQuote.jerrycanLiters || 5}L emergency petrol directly to
-                            your vehicle so an empty tank never strands your shift.
+                            {roadsideQuote.canDeliverFuel
+                              ? `Runner delivers ${roadsideQuote.jerrycanLiters}L, only the space left in the tank.`
+                              : 'The tank has no room for a jerrycan.'}
                           </p>
                         </div>
                         <div className="pt-2 border-t border-white/10 space-y-2">

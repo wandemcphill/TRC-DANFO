@@ -26,29 +26,40 @@ import {
 import {
   buildDropoffCrowdReaction,
   buildRouteCalloutReaction,
+  dropoffCompletesTrip,
   evaluateFareCollectionAction,
+  remainingSeats,
+  getLagosCommuterName,
   type CrowdReactionEvent,
   type IssuedTicketRecord,
 } from './game/boarding/fareCollectionService';
 import type { AnimationActionKey } from './game/characters/mixamoManifest';
 import type { MixamoInspectionReport } from './game/characters/mixamoPipeline';
-import { formatWorldClock } from './game/clock/worldClock';
+import { formatWorldClock, weatherForCareerHour } from './game/clock/worldClock';
 import {
   CAREER_STARTING_CAPITAL_NAIRA,
   CONDUCTOR_ROSTER,
   DEFAULT_DRIVER_CUSTOMIZATION,
   DEFAULT_GAME_SETTINGS,
   FUEL_STATIONS,
+  nearestOpenFuelStation,
+  cargoDeadlineMissed,
+  vehicleCanHaulCargo,
   INITIAL_AD_CAMPAIGNS,
   INITIAL_CARGO_CONTRACTS,
-  MECHANIC_WORKSHOPS,
+  SHIRT_COLORS,
+  SKIN_TONES,
   VEHICLE_SPECS,
 } from './game/config/gameData';
 import {
   advanceCareerDay,
   applyRobberyLoss,
   bankCurrentDayCash,
+  withdrawChangeFloat,
   createInitialEconomyState,
+  fuelLitersThatFit,
+  fuelPumpSaleAllowed,
+  fuelScarcityForCareerDay,
   getEffectiveFuelPricePerLiter,
   purchaseVehicleTransaction,
   recordCargoPayout,
@@ -61,6 +72,7 @@ import {
   createAgberoEncounter,
   createGroupOffer,
   evaluateGroupPickupEligibility,
+  pauseKeyOnEncounter,
 } from './game/encounters/encounterService';
 import {
   LagosEngineController,
@@ -79,6 +91,7 @@ import {
 import {
   applyMechanicServiceToVehicle,
   applyRoadsideAssistToVehicle,
+  roadsideJerrycanSale,
   getWorkshopNearestRoadNodeId,
   type MechanicServiceKind,
 } from './game/maintenance/maintenanceService';
@@ -86,6 +99,8 @@ import {
   clearCareerLocal,
   createFreshCareerSave,
   loadCareerLocal,
+  migrateCareerSave,
+  newerCareerSave,
   saveCareerLocal,
 } from './game/persistence/saveService';
 import {
@@ -187,6 +202,7 @@ function createDefaultTelemetry(
     passengersOnBoard: 0,
     vehicleCapacity: 0,
     waitingAtNearbyStop: 0,
+    walkingToDoorCount: 0,
     nearestStopId: 'ojota_park',
     nearestStopName: 'Ojota Motor Park',
     distanceToNearestStopM: 6,
@@ -199,6 +215,7 @@ function createDefaultTelemetry(
     conductorSpeech: null,
     activeRoute: null,
     nextWaypointDistanceM: 0,
+    nextStreetName: null,
     duelState: null,
   };
 }
@@ -225,11 +242,17 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
 }) => {
   const player = injectedPlayer || DEFAULT_LOCAL_DEV_PLAYER;
 
-  // Create stable local development bridge when host does not supply a production TRC bridge
-  const bridge = useMemo<TRCPlatformBridge>(
-    () => platformBridge || createVerifiedLocalDevelopmentBridge(player),
-    [platformBridge, player],
-  );
+  // Standalone Vite may use the local adapter. A TRC-authenticated host player must
+  // never silently fall back to that mock bridge — that would fake platform integration.
+  const bridge = useMemo<TRCPlatformBridge>(() => {
+    if (platformBridge) return platformBridge;
+    if (injectedPlayer && injectedPlayer.isAuthenticatedByTRC && !injectedPlayer.isDevelopmentIdentity) {
+      throw new Error(
+        'TRCDanfoGame requires platformBridge when player.isAuthenticatedByTRC is true. Inject createTrcProductionBridge from the TRC host.',
+      );
+    }
+    return createVerifiedLocalDevelopmentBridge(player);
+  }, [platformBridge, injectedPlayer, player]);
 
   // Authoritative simulation & UI state
   const [phase, setPhase] = useState<GamePhase>('title');
@@ -243,9 +266,14 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   const [hiredConductorId, setHiredConductorId] = useState<string | null>(null);
   const [passengers, setPassengers] = useState<ActivePassenger[]>([]);
   const [activeRoute, setActiveRoute] = useState<RoutePlan | null>(null);
+  const activeRouteRef = useRef<RoutePlan | null>(null);
   const [worldTimeMinutes, setWorldTimeMinutes] = useState<number>(8 * 60 + 15);
   const [weather, setWeather] = useState<WeatherType>('clear');
   const [fuelScarcityActive, setFuelScarcityActive] = useState<boolean>(false);
+  const fuelScarcityRef = useRef(false);
+  const fuelEmptyWarnedRef = useRef(false);
+  const cloudSaveWarnedRef = useRef(false);
+  const engineStalledWarnedRef = useRef(false);
   const [cargoContracts, setCargoContracts] = useState<CargoContract[]>(() =>
     INITIAL_CARGO_CONTRACTS.map((c) => ({ ...c })),
   );
@@ -300,7 +328,15 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   const cargoContractsRef = useRef<CargoContract[]>(cargoContracts);
   const duelRef = useRef<DanfoDuelSession | null>(duelState);
   const pendingRobberyRef = useRef<boolean>(pendingRobberyArmed);
+  const charterPendingRef = useRef<{
+    groupId: string;
+    willAttemptRobbery: boolean;
+    destinationName: string;
+    destinationNodeId: string;
+  } | null>(null);
   const passengersRef = useRef<ActivePassenger[]>(passengers);
+  const lastVehicleSaveMsRef = useRef(0);
+  const worldPoseRef = useRef({ x: 3.4, z: -174, heading: 0 });
 
   const activeVehicle = useMemo(
     () => ownedVehicles.find((v) => v.instanceId === activeVehicleInstanceId) || null,
@@ -315,6 +351,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   cabinMoodRef.current = cabinMoodScore;
   worldTimeRef.current = worldTimeMinutes;
   economyRef.current = economy;
+  fuelScarcityRef.current = fuelScarcityActive;
   activeVehicleRef.current = activeVehicle;
   hiredConductorRef.current = hiredConductor;
   weatherRef.current = weather;
@@ -322,6 +359,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   duelRef.current = duelState;
   pendingRobberyRef.current = pendingRobberyArmed;
   passengersRef.current = passengers;
+  activeRouteRef.current = activeRoute;
 
   const pushCrowdReaction = useCallback((rx: CrowdReactionEvent) => {
     setCrowdReactions((prev) => [rx, ...prev].slice(0, 8));
@@ -353,6 +391,12 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       adCampaigns,
       sparePartsInventory,
       settings,
+      passengersOnBoard: passengers,
+      worldX: worldPoseRef.current.x,
+      worldZ: worldPoseRef.current.z,
+      worldHeading: worldPoseRef.current.heading,
+      cargoContracts,
+      activeRoute,
       ...(overrides || {}),
     }),
     [
@@ -368,35 +412,102 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       adCampaigns,
       sparePartsInventory,
       settings,
+      passengers,
+      cargoContracts,
+      activeRoute,
     ],
   );
 
   const persistCareer = useCallback(
-    async (overrides?: Partial<CareerSaveData>) => {
+    async (overrides?: Partial<CareerSaveData>, report = false) => {
       const payload = buildCurrentSave(overrides);
       await saveCareerLocal(payload);
-      await bridge.persistence.saveCareer(payload);
-      await bridge.progression.submitSeasonResult({
-        playerId: payload.playerId,
-        displayName: payload.driver.name,
-        seasonNumber: payload.economy.seasonNumber,
-        netProfitNaira: payload.economy.careerNetProfit,
-        grossRevenueNaira: payload.economy.historicalEarnings,
-        operatingExpensesNaira: payload.economy.historicalExpenses,
-        completedTrips: payload.economy.completedTrips,
-        primaryVehicle: payload.ownedVehicles[0]?.classId || 'keke_napep',
-      });
+      const cloud = await bridge.persistence.saveCareer(payload);
       setSavedCareer(payload);
+      const cloudFailed = bridge.mode === 'trc_production' && cloud.status !== 'success';
+      if (!cloudFailed) cloudSaveWarnedRef.current = false;
+      if (report && !cloudFailed && bridge.mode === 'trc_production') {
+        showToast('Career saved to your TRC account.');
+      } else if (report && bridge.mode !== 'trc_production') {
+        showToast('Career progress saved on this device.');
+      } else if (cloudFailed && (report || !cloudSaveWarnedRef.current)) {
+        cloudSaveWarnedRef.current = true;
+        const migrationBlocked = cloud.errorCode === 'MIGRATION_REQUIRED';
+        showToast(
+          migrationBlocked
+            ? 'Saved on this device. TRC cloud career needs migration 20261307_trc_danfo_career.sql.'
+            : cloud.errorMessage || 'Saved on this device. TRC has not stored this career yet.',
+        );
+      }
+      return cloud;
     },
-    [buildCurrentSave, bridge],
+    [buildCurrentSave, bridge, showToast],
   );
+  const persistCareerRef = useRef(persistCareer);
+  persistCareerRef.current = persistCareer;
+
+  const submitSeasonStanding = useCallback(
+    async (econ: EconomyState) => {
+      const primaryVehicle =
+        ownedVehicles.find((vehicle) => vehicle.instanceId === activeVehicleInstanceId)?.classId ||
+        ownedVehicles[0]?.classId ||
+        'keke_napep';
+      const result = await bridge.progression.submitSeasonResult({
+        playerId: player.playerId,
+        displayName: driver.name,
+        seasonNumber: econ.seasonNumber,
+        netProfitNaira: econ.careerNetProfit,
+        grossRevenueNaira: econ.historicalEarnings,
+        operatingExpensesNaira: econ.historicalExpenses,
+        completedTrips: econ.completedTrips,
+        primaryVehicle,
+      });
+      if (bridge.mode === 'trc_production' && result.status !== 'success') {
+        showToast(
+          result.errorCode === 'MIGRATION_REQUIRED'
+            ? 'Season ranking needs migration 20261307_trc_danfo_career.sql on TRC.'
+            : result.errorMessage || 'TRC could not record this season standing.',
+        );
+      }
+    },
+    [activeVehicleInstanceId, bridge, driver.name, ownedVehicles, player.playerId, showToast],
+  );
+  const submitSeasonStandingRef = useRef(submitSeasonStanding);
+  submitSeasonStandingRef.current = submitSeasonStanding;
 
   // Hydrate existing career save on mount + handle optional ?autostart=1
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const loaded = await loadCareerLocal(player.playerId);
+      const localSave = await loadCareerLocal(player.playerId);
+      let remoteSave: CareerSaveData | null = null;
+      try {
+        const remote = await bridge.persistence.loadCareer(player.playerId);
+        if (remote.status === 'success' && remote.data) {
+          remoteSave = migrateCareerSave(
+            { ...remote.data, playerId: player.playerId },
+            player.playerId,
+          );
+        } else if (
+          mounted &&
+          bridge.mode === 'trc_production' &&
+          remote.status !== 'success' &&
+          remote.errorCode === 'MIGRATION_REQUIRED'
+        ) {
+          showToast(
+            'TRC cloud career needs migration 20261307_trc_danfo_career.sql. Progress still saves on this device.',
+          );
+        }
+      } catch {
+        remoteSave = null;
+      }
+      const loaded = newerCareerSave(localSave, remoteSave, player.playerId);
       if (!mounted) return;
+      if (loaded && loaded !== localSave) {
+        await saveCareerLocal(loaded);
+      } else if (loaded && localSave && remoteSave && loaded === localSave && loaded !== remoteSave) {
+        void bridge.persistence.saveCareer(loaded);
+      }
       if (loaded) {
         setSavedCareer(loaded);
       }
@@ -415,15 +526,31 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           setAdCampaigns(loaded.adCampaigns);
           setSparePartsInventory(loaded.sparePartsInventory || createInitialSparePartsInventory());
           setSettings(loaded.settings);
+          setPassengers(loaded.passengersOnBoard || []);
+          if (typeof loaded.worldX === 'number' && typeof loaded.worldZ === 'number') {
+            engineRef.current?.placeVehicle(loaded.worldX, loaded.worldZ, loaded.worldHeading ?? 0);
+          }
+          if (loaded.cargoContracts) setCargoContracts(loaded.cargoContracts);
+          if (loaded.activeRoute) setActiveRoute(loaded.activeRoute);
         } else {
           // Autostart mode buys the starter Keke Napep with the ₦480,000 capital so immediate driving tests work
           const fresh = createFreshCareerSave(player.playerId);
           const tx = purchaseVehicleTransaction(fresh.economy, [], 'keke_napep', '08:15');
-          setDriver({ ...fresh.driver, name: player.displayName });
+          const driver = { ...fresh.driver, name: player.displayName };
+          setDriver(driver);
           setEconomy(tx.economy);
           setOwnedVehicles(tx.ownedVehicles);
           setActiveVehicleInstanceId(tx.purchasedVehicle?.instanceId || null);
           setSparePartsInventory(fresh.sparePartsInventory || createInitialSparePartsInventory());
+          if (tx.ok && tx.purchasedVehicle) {
+            await saveCareerLocal({
+              ...fresh,
+              driver,
+              economy: tx.economy,
+              ownedVehicles: tx.ownedVehicles,
+              activeVehicleInstanceId: tx.purchasedVehicle.instanceId,
+            });
+          }
         }
         setPhase('playing');
       }
@@ -431,7 +558,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
     return () => {
       mounted = false;
     };
-  }, [player.playerId, player.displayName]);
+  }, [bridge, player.playerId, player.displayName, showToast]);
 
   // Mirror phase to document.body.dataset.state per TRC/testing lifecycle contract
   useEffect(() => {
@@ -545,19 +672,32 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
 
       if (interactable.kind === 'cargo_pickup') {
         const current = cargoContractsRef.current.find((c) => c.status === 'accepted');
-        if (!current) return;
-        setCargoContracts((prev) =>
-          prev.map((c) => (c.id === current.id ? { ...c, status: 'picked_up' } : c)),
-        );
+        if (!current || !veh) return;
         const route = computeRoutePlan({
           fromNodeId: current.originNodeId,
           toNodeId: current.destinationNodeId,
-          vehicleClass: veh?.classId || 'keke_napep',
+          vehicleClass: veh.classId,
           weather: weatherRef.current,
           rushHourMultiplier: 1.0,
         });
+        if (!route) {
+          showToast(
+            `${VEHICLE_SPECS[veh.classId].name} cannot legally reach ${current.destinationName}. The load stays at the depot.`,
+          );
+          return;
+        }
+        setCargoContracts((prev) => {
+          const next = prev.map((c) =>
+            c.id === current.id
+              ? { ...c, status: 'picked_up' as const, pickedUpAtIso: new Date().toISOString() }
+              : c,
+          );
+          void persistCareerRef.current({ cargoContracts: next, activeRoute: route });
+          return next;
+        });
         setActiveRoute(route);
-        showToast(`Loaded "${current.title}". Deliver carefully to ${current.destinationName}!`);
+        engineRef.current?.sayConductor(route.conductorNote);
+        showToast(`Loaded "${current.title}". GPS is locked to ${current.destinationName}.`);
         return;
       }
 
@@ -568,12 +708,19 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           (current.negotiatedPriceNaira || current.guidePriceNaira) *
             Math.max(0.65, current.cargoIntegrity / 100),
         );
-        setCargoContracts((prev) =>
-          prev.map((c) => (c.id === current.id ? { ...c, status: 'delivered' } : c)),
-        );
-        setEconomy((prev) =>
-          recordCargoPayout(prev, payout, `Delivered ${current.title}`, timeLabel),
-        );
+        setCargoContracts((prev) => {
+          const next = prev.map((c) => (c.id === current.id ? { ...c, status: 'delivered' as const } : c));
+          setEconomy((econ) => {
+            const nextEcon = recordCargoPayout(econ, payout, `Delivered ${current.title}`, timeLabel);
+            void persistCareerRef.current({
+              economy: nextEcon,
+              cargoContracts: next,
+              activeRoute: null,
+            });
+            return nextEcon;
+          });
+          return next;
+        });
         setActiveRoute(null);
         showToast(`Cargo delivered! Collected ₦${payout.toLocaleString()} (${current.cargoIntegrity}% integrity).`);
         return;
@@ -588,14 +735,41 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         }
         const engine = engineRef.current;
         if (!engine) return;
+        const specForStop = VEHICLE_SPECS[veh.classId];
+        const needsConductor = specForStop.requiresConductor && !hiredConductorRef.current;
+        const unpaidHere = passengersRef.current.filter(
+          (pax) => pax.destinationNodeId === interactable.id && !pax.farePaid,
+        );
 
-        // Open the interactive Boarding & Fare Desk HUD overlay right at the stop
-        setBoardingDeskOpen(true);
-
-        // 1. Alight passengers whose destination is this stop
+        // Paid passengers can leave. Unpaid passengers stay until the fare desk issues a ticket.
         const alighted = engine.alightPassengersForStop(interactable.id);
-        // 2. Board waiting commuters physically walking to the door
-        const boardingCount = engine.beginBoardingAtCurrentStop();
+        if (needsConductor && alighted.length === 0 && unpaidHere.length === 0) {
+          setHubTab('garage');
+          setHubOpen(true);
+          showToast('A Yellow Danfo cannot board passengers until you hire a conductor in Operations.');
+          return;
+        }
+
+        setBoardingDeskOpen(true);
+        const boardingCount = needsConductor ? 0 : engine.beginBoardingAtCurrentStop();
+        if (needsConductor) {
+          setBoardingDeskTab(unpaidHere.length > 0 ? 'fares' : 'boarding');
+          showToast(
+            unpaidHere.length > 0
+              ? `${unpaidHere.length} passenger(s) stay on board at ${interactable.label} until the fare is collected.`
+              : `${alighted.length} passenger(s) alighted. Hire a conductor before the next boarding.`,
+          );
+          return;
+        }
+        if (unpaidHere.length > 0) {
+          setBoardingDeskTab('fares');
+          showToast(
+            alighted.length > 0
+              ? `${alighted.length} paid passenger(s) alighted. ${unpaidHere.length} still owe the fare.`
+              : `${unpaidHere.length} passenger(s) stay on board at ${interactable.label} until the fare is collected.`,
+          );
+          return;
+        }
 
         if (alighted.length > 0 && boardingCount > 0) {
           setBoardingDeskTab('fares');
@@ -613,7 +787,11 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           setBoardingDeskTab('boarding');
           // Offer an All-or-Nothing Group Charter if seats permit
           const spec = VEHICLE_SPECS[veh.classId];
-          const freeSeats = spec.capacity - passengersRef.current.length;
+          const freeSeats = remainingSeats(
+            spec.capacity,
+            passengersRef.current.length,
+            engine.countWalkingToDoor(),
+          );
           const originNode = NODE_MAP[interactable.id];
           if (originNode && freeSeats >= 3) {
             const candidates = LAGOS_ROAD_NODES.filter(
@@ -628,6 +806,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               originNode,
               destNode,
               vehicleClass: veh.classId,
+              freeSeats,
               timePhase: telemetry.timePhase,
               weather: weatherRef.current,
               conductor: hiredConductorRef.current,
@@ -650,6 +829,11 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
 
     const controller = new LagosEngineController(container, engineExternalState, {
       onTelemetry: (snap) => {
+        worldPoseRef.current = {
+          x: snap.playerX,
+          z: snap.playerZ,
+          heading: snap.playerHeading,
+        };
         setTelemetry(snap);
       },
       onPassengerBoarded: (pax) => {
@@ -667,22 +851,148 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           moodDelta: 2,
           timeLabel,
         });
+        if (!activeRouteRef.current) {
+          const veh = activeVehicleRef.current;
+          if (veh) {
+            const route = computeRoutePlan({
+              fromNodeId: pax.originNodeId,
+              toNodeId: pax.destinationNodeId,
+              vehicleClass: veh.classId,
+              weather: weatherRef.current,
+              rushHourMultiplier: 1,
+            });
+            setActiveRoute(route);
+            if (route) engineRef.current?.sayConductor(route.conductorNote);
+          }
+        }
+      },
+      onCharterGroupBoarded: (groupPax) => {
+        const pending = charterPendingRef.current;
+        const groupId = groupPax[0]?.groupId;
+        if (!pending || !groupId || pending.groupId !== groupId) return;
+        charterPendingRef.current = null;
+        const timeLabel = formatWorldClock(worldTimeRef.current);
+        const total = groupPax.reduce((sum, pax) => sum + pax.fareNaira, 0);
+        setPassengers((prev) => {
+          const nextPassengers = [...prev, ...groupPax];
+          setEconomy((econ) => {
+            const nextEcon = recordFareCollection(
+              econ,
+              total,
+              `Group charter (${groupPax.length} pax) to ${pending.destinationName}`,
+              timeLabel,
+              0,
+            );
+            void persistCareerRef.current({
+              economy: nextEcon,
+              passengersOnBoard: nextPassengers,
+              activeRoute: activeRouteRef.current,
+            });
+            return nextEcon;
+          });
+          return nextPassengers;
+        });
+        if (pending.willAttemptRobbery) setPendingRobberyArmed(true);
+        showToast(
+          `All ${groupPax.length} charter passengers boarded. Collected ₦${total.toLocaleString()}.`,
+        );
+      },
+      onCharterGroupAborted: (groupId) => {
+        const pending = charterPendingRef.current;
+        if (!pending || pending.groupId !== groupId) return;
+        charterPendingRef.current = null;
+        setActiveRoute((route) => {
+          const stillNeeded = passengersRef.current.some(
+            (pax) => pax.destinationNodeId === pending.destinationNodeId,
+          );
+          return stillNeeded ? route : null;
+        });
+        showToast(`The charter to ${pending.destinationName} walked off. No fare was taken.`);
       },
       onPassengerAlighted: (pax) => {
         const timeLabel = formatWorldClock(worldTimeRef.current);
-        setPassengers((prev) => prev.filter((p) => p.id !== pax.id));
-        // Completion tip / trip counter increment (higher tip when cabin mood is lively!)
+        const dest = NODE_MAP[pax.destinationNodeId];
+        const completed =
+          !!dest &&
+          dropoffCompletesTrip({
+            x: worldPoseRef.current.x,
+            z: worldPoseRef.current.z,
+            destinationX: dest.x,
+            destinationZ: dest.z,
+          });
+        if (!completed) {
+          setPassengers((prev) => {
+            const nextPassengers = prev.filter((p) => p.id !== pax.id);
+            const route = activeRouteRef.current;
+            const stillOnThisRoute = nextPassengers.some(
+              (p) => p.destinationNodeId === route?.destinationNodeId,
+            );
+            let nextRoute = route;
+            if (route && !stillOnThisRoute) {
+              const nextPax = nextPassengers[0];
+              const veh = activeVehicleRef.current;
+              const here = findNearestLocation(worldPoseRef.current.x, worldPoseRef.current.z).nearestNode.id;
+              nextRoute =
+                nextPax && veh
+                  ? computeRoutePlan({
+                      fromNodeId: here,
+                      toNodeId: nextPax.destinationNodeId,
+                      vehicleClass: veh.classId,
+                      weather: weatherRef.current,
+                      rushHourMultiplier: 1,
+                    })
+                  : null;
+              setActiveRoute(nextRoute);
+            }
+            void persistCareerRef.current({
+              passengersOnBoard: nextPassengers,
+              ...(route && !stillOnThisRoute ? { activeRoute: nextRoute } : {}),
+            });
+            return nextPassengers;
+          });
+          showToast(`${pax.name} got down before ${pax.destinationName}. No drop-off pay.`);
+          return;
+        }
         const tipRate = cabinMoodRef.current >= 70 ? 0.2 : 0.1;
         const tip = Math.round((pax.fareNaira * tipRate) / 10) * 10;
-        setEconomy((prev) =>
-          recordFareCollection(
-            prev,
-            tip,
-            `Completed drop-off at ${pax.destinationName}`,
-            timeLabel,
-            1,
-          ),
-        );
+        setPassengers((prev) => {
+          const nextPassengers = prev.filter((p) => p.id !== pax.id);
+          setEconomy((econ) => {
+            const nextEcon = recordFareCollection(
+              econ,
+              tip,
+              `Completed drop-off at ${pax.destinationName}`,
+              timeLabel,
+              1,
+            );
+            void persistCareerRef.current({
+              economy: nextEcon,
+              passengersOnBoard: nextPassengers,
+            });
+            const route = activeRouteRef.current;
+            const stillOnThisRoute = nextPassengers.some(
+              (p) => p.destinationNodeId === route?.destinationNodeId,
+            );
+            if (route && !stillOnThisRoute) {
+              const nextPax = nextPassengers[0];
+              const veh = activeVehicleRef.current;
+              const nextRoute =
+                nextPax && veh
+                  ? computeRoutePlan({
+                      fromNodeId: pax.destinationNodeId,
+                      toNodeId: nextPax.destinationNodeId,
+                      vehicleClass: veh.classId,
+                      weather: weatherRef.current,
+                      rushHourMultiplier: 1,
+                    })
+                  : null;
+              setActiveRoute(nextRoute);
+              if (nextRoute) engineRef.current?.sayConductor(nextRoute.conductorNote);
+            }
+            return nextEcon;
+          });
+          return nextPassengers;
+        });
         const dropRx = buildDropoffCrowdReaction({
           alightedCount: 1,
           stopName: pax.destinationName,
@@ -696,16 +1006,54 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       onVehicleDelta: ({ fuelBurned, odometerDeltaKm, wearDelta, collided, collisionImpact }) => {
         const activeId = activeVehicleRef.current?.instanceId;
         if (!activeId) return;
-        setOwnedVehicles((prev) =>
-          prev.map((v) => {
+        setOwnedVehicles((prev) => {
+          let emptyTankRoute: RoutePlan | null = null;
+          const next = prev.map((v) => {
             if (v.instanceId !== activeId) return v;
             const mods = getVehicleUpgradeModifiers(v.installedUpgrades);
             const nextFuel = Math.max(0, v.fuelLiters - fuelBurned);
+            if (v.fuelLiters > 0.2 && nextFuel <= 0.05 && !fuelEmptyWarnedRef.current) {
+              fuelEmptyWarnedRef.current = true;
+              const station = nearestOpenFuelStation(
+                worldPoseRef.current.x,
+                worldPoseRef.current.z,
+                fuelScarcityRef.current,
+              );
+              if (station) {
+                const fromId = findNearestLocation(
+                  worldPoseRef.current.x,
+                  worldPoseRef.current.z,
+                ).nearestNode.id;
+                const toId = findNearestLocation(station.x, station.z).nearestNode.id;
+                const route = computeRoutePlan({
+                  fromNodeId: fromId,
+                  toNodeId: toId,
+                  vehicleClass: v.classId,
+                  weather: weatherRef.current,
+                  rushHourMultiplier: 1,
+                });
+                if (route) {
+                  emptyTankRoute = route;
+                  setActiveRoute(route);
+                  engineRef.current?.sayConductor(
+                    `Tank empty. Nearest open pump is ${station.brand}. Follow the gold line.`,
+                  );
+                }
+              }
+              showToast('Fuel tank empty. GPS is pointing at the nearest station that still has petrol.');
+            }
+            if (nextFuel > 0.2) fuelEmptyWarnedRef.current = false;
             const crashDmg = collided ? Math.min(18, collisionImpact * 1.4) : 0;
             const nextEng = Math.max(
-              10,
+              0,
               v.engineHealth - wearDelta * 0.8 * mods.engineWearMultiplier - crashDmg * 0.5,
             );
+            if (v.engineHealth > 5 && nextEng <= 5 && !engineStalledWarnedRef.current) {
+              engineStalledWarnedRef.current = true;
+              showToast('The engine has died. It will not move until a mechanic repairs it.');
+              engineRef.current?.sayConductor('Engine don die! Find mechanic before we fit move.');
+            }
+            if (nextEng > 15) engineStalledWarnedRef.current = false;
             const nextTyre = Math.max(
               10,
               v.tyreHealth - wearDelta * 1.1 * mods.tyreWearMultiplier,
@@ -724,21 +1072,38 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               brakeHealth: nextBrake,
               condition: nextCond,
             };
-          }),
-        );
-        // Reduce fragile cargo integrity on collisions
-        if (collided && collisionImpact > 3) {
-          setCargoContracts((prev) =>
-            prev.map((c) =>
+          });
+          const now = performance.now();
+          const waitMs = collided ? 8000 : 20000;
+          let nextCargo = cargoContractsRef.current;
+          if (collided && collisionImpact > 3) {
+            nextCargo = cargoContractsRef.current.map((c) =>
               c.status === 'picked_up'
                 ? {
                     ...c,
                     cargoIntegrity: Math.max(35, Math.round(c.cargoIntegrity - collisionImpact * 1.8)),
                   }
                 : c,
-            ),
+            );
+            setCargoContracts(nextCargo);
+          }
+          const cargoDamaged = nextCargo.some(
+            (contract, index) =>
+              contract.cargoIntegrity !== cargoContractsRef.current[index]?.cargoIntegrity,
           );
-        }
+          const engineDied = next.some(
+            (vehicle, index) => vehicle.engineHealth <= 5 && (prev[index]?.engineHealth ?? 100) > 5,
+          );
+          if (emptyTankRoute || cargoDamaged || engineDied || now - lastVehicleSaveMsRef.current > waitMs) {
+            lastVehicleSaveMsRef.current = now;
+            void persistCareerRef.current({
+              ownedVehicles: next,
+              cargoContracts: nextCargo,
+              ...(emptyTankRoute ? { activeRoute: emptyTankRoute } : {}),
+            });
+          }
+          return next;
+        });
       },
       onInteractPressed: (interactable) => {
         handleWorldInteract(interactable);
@@ -755,7 +1120,9 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
                 setBoardingDeskOpen((deskOpen) => {
                   if (deskOpen) return false;
                   setActiveEncounter((enc) => {
-                    if (enc && enc.kind !== 'robbery' && enc.kind !== 'enforcement') return null;
+                    const action = pauseKeyOnEncounter(enc?.kind ?? null);
+                    if (action === 'hold') return enc;
+                    if (action === 'dismiss') return null;
                     setPhase((p) => (p === 'playing' ? 'paused' : p === 'paused' ? 'playing' : p));
                     return enc;
                   });
@@ -856,10 +1223,71 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       },
       onWorldTimeMinuteTick: (newMinutes, wrappedDay) => {
         setWorldTimeMinutes(newMinutes);
+        const nowMs = Date.now();
+        setCargoContracts((prev) => {
+          let missed = false;
+          const next = prev.map((contract) => {
+            if (
+              contract.status === 'picked_up' &&
+              cargoDeadlineMissed(contract.pickedUpAtIso, nowMs, contract.timeLimitMin)
+            ) {
+              missed = true;
+              return { ...contract, status: 'failed' as const };
+            }
+            return contract;
+          });
+          if (!missed) return prev;
+          setActiveRoute(null);
+          void persistCareerRef.current({ cargoContracts: next, activeRoute: null });
+          showToast('Cargo deadline missed. The client cancelled the delivery and the GPS route is cleared.');
+          return next;
+        });
+        if (newMinutes % 60 === 0) {
+          const scheduled = weatherForCareerHour(
+            economyRef.current.currentDay,
+            Math.floor(newMinutes / 60),
+          );
+          if (scheduled) {
+            setWeather(scheduled);
+            void persistCareerRef.current({
+              weather: scheduled,
+              worldTimeMinutes: newMinutes,
+            });
+            showToast(
+              scheduled === 'heavy_rain'
+                ? 'Heavy rain over Lagos. Wet roads and flood pockets will cut grip.'
+                : scheduled === 'light_rain'
+                  ? 'Light rain started. The asphalt is getting slick.'
+                  : scheduled === 'overcast'
+                    ? 'Clouds have covered Lagos.'
+                    : 'The rain has passed. Roads are drying.',
+            );
+          }
+        }
         if (wrappedDay) {
           const condWage = hiredConductorRef.current?.dailyWageNaira || 0;
-          setEconomy((prev) => advanceCareerDay(prev, condWage, '00:00'));
-          showToast('Midnight passed — yesterday’s cash banked safely into savings.');
+          setEconomy((prev) => {
+            const rolled = advanceCareerDay(prev, condWage, '00:00');
+            const next = rolled.economy;
+            const scarce = fuelScarcityForCareerDay(next.currentDay);
+            setFuelScarcityActive(scarce);
+            if (!rolled.wagePaid) setHiredConductorId(null);
+            void persistCareerRef.current({
+              economy: next,
+              fuelScarcityActive: scarce,
+              worldTimeMinutes: newMinutes,
+              ...(rolled.wagePaid ? {} : { hiredConductorId: null }),
+            });
+            void submitSeasonStandingRef.current(next);
+            showToast(
+              !rolled.wagePaid
+                ? `New day. The conductor left — ₦${rolled.wageShortfall.toLocaleString()} wage was not in the bank.`
+                : scarce
+                  ? 'New day. Cheaper fuel stations are reporting scarcity. Black-market petrol is available.'
+                  : 'Midnight passed — yesterday’s cash banked safely into savings.',
+            );
+            return next;
+          });
         }
         // Trigger contextual robbery mid-trip if a high-risk group charter was armed
         if (pendingRobberyRef.current && economyRef.current.currentDayCash > 0) {
@@ -976,6 +1404,31 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         savedCareer.sparePartsInventory || createInitialSparePartsInventory(),
       );
       setSettings(savedCareer.settings);
+      setPassengers(savedCareer.passengersOnBoard || []);
+      if (typeof savedCareer.worldX === 'number' && typeof savedCareer.worldZ === 'number') {
+        engineRef.current?.placeVehicle(
+          savedCareer.worldX,
+          savedCareer.worldZ,
+          savedCareer.worldHeading ?? 0,
+        );
+      }
+      if (savedCareer.cargoContracts) setCargoContracts(savedCareer.cargoContracts);
+      if (savedCareer.activeRoute) setActiveRoute(savedCareer.activeRoute);
+      const firstPassenger = savedCareer.passengersOnBoard?.[0];
+      const resumedVehicle = savedCareer.ownedVehicles.find(
+        (v) => v.instanceId === savedCareer.activeVehicleInstanceId,
+      );
+      if (!savedCareer.activeRoute && firstPassenger && resumedVehicle) {
+        setActiveRoute(
+          computeRoutePlan({
+            fromNodeId: firstPassenger.originNodeId,
+            toNodeId: firstPassenger.destinationNodeId,
+            vehicleClass: resumedVehicle.classId,
+            weather: savedCareer.weather,
+            rushHourMultiplier: 1,
+          }),
+        );
+      }
       setPhase('playing');
       if (savedCareer.ownedVehicles.length === 0) {
         setHubTab('garage');
@@ -1131,14 +1584,19 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   );
 
   const handleRoadsideFuelDelivery = useCallback(
-    (workshop: MechanicWorkshopData, liters: number, costNaira: number) => {
+    (workshop: MechanicWorkshopData, _quotedLiters: number, _quotedCost: number) => {
       if (!activeVehicle) return;
+      const sale = roadsideJerrycanSale(activeVehicle);
+      if (sale.liters <= 0) {
+        showToast('The tank is already full. The runner was not paid.');
+        return;
+      }
       const timeLabel = formatWorldClock(worldTimeRef.current);
       const res = recordOperatingExpense(
         economy,
-        costNaira,
+        sale.costNaira,
         'fuel',
-        `Emergency roadside jerrycan (${liters}L from ${workshop.name})`,
+        `Emergency roadside jerrycan (${sale.liters}L from ${workshop.name})`,
         timeLabel,
         true,
       );
@@ -1151,8 +1609,8 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         mode: 'jerrycan_fuel',
         nearestWorkshop: workshop,
         currentDay: economy.currentDay,
-        costNaira,
-        litersDelivered: liters,
+        costNaira: sale.costNaira,
+        litersDelivered: sale.liters,
       });
       const nextVehicles = ownedVehicles.map((v) =>
         v.instanceId === activeVehicle.instanceId ? updatedVehicle : v,
@@ -1161,7 +1619,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       setOwnedVehicles(nextVehicles);
       engineRef.current?.playFuelPumpGlugSfx();
       void persistCareer({ economy: res.economy, ownedVehicles: nextVehicles });
-      showToast(`Delivered +${liters}L emergency petrol for ₦${costNaira.toLocaleString()}.`);
+      showToast(`Delivered +${sale.liters}L emergency petrol for ₦${sale.costNaira.toLocaleString()}.`);
     },
     [activeVehicle, economy, ownedVehicles, persistCareer, showToast],
   );
@@ -1198,6 +1656,41 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
     [economy, persistCareer, showToast],
   );
 
+  const handleSelectVehicle = useCallback(
+    (id: string) => {
+      const nextVehicle = ownedVehicles.find((vehicle) => vehicle.instanceId === id);
+            const nextRoute =
+        nextVehicle && activeRoute
+          ? computeRoutePlan({
+              fromNodeId: findNearestLocation(worldPoseRef.current.x, worldPoseRef.current.z).nearestNode.id,
+              toNodeId: activeRoute.destinationNodeId,
+              vehicleClass: nextVehicle.classId,
+              weather,
+              rushHourMultiplier: 1,
+            })
+          : null;
+      passengersRef.current = [];
+      setActiveVehicleInstanceId(id);
+      setPassengers([]);
+      setActiveRoute(nextRoute);
+      void persistCareer({
+        activeVehicleInstanceId: id,
+        passengersOnBoard: [],
+        activeRoute: nextRoute,
+      });
+      if (activeRoute && !nextRoute && nextVehicle) {
+        showToast(
+          `${VEHICLE_SPECS[nextVehicle.classId].name} cannot legally follow that route. GPS cleared.`,
+        );
+      } else if (nextRoute) {
+        engineRef.current?.sayConductor(nextRoute.conductorNote);
+      } else {
+        showToast('Switched active commercial fleet vehicle.');
+      }
+    },
+    [activeRoute, ownedVehicles, persistCareer, showToast, weather],
+  );
+
   const handleSetGpsToWorkshop = useCallback(
     (workshop: MechanicWorkshopData) => {
       const targetNodeId = getWorkshopNearestRoadNodeId(workshop);
@@ -1211,11 +1704,14 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       });
       if (route) {
         setActiveRoute(route);
+        void persistCareer({ activeRoute: route });
+        showToast(`GPS locked to ${workshop.name} (${workshop.district.toUpperCase()}).`);
+      } else {
+        showToast(`${workshop.name} is not a legal drive in this vehicle.`);
       }
       setServiceDeskOpen(false);
-      showToast(`GPS locked to ${workshop.name} (${workshop.district.toUpperCase()}).`);
     },
-    [activeVehicle?.classId, showToast, telemetry.playerX, telemetry.playerZ, weather],
+    [activeVehicle?.classId, persistCareer, showToast, telemetry.playerX, telemetry.playerZ, weather],
   );
 
   const handleUseBootPart = useCallback(
@@ -1349,21 +1845,24 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         showToast(res.reason || 'Could not sell vehicle.');
         return;
       }
-      const nextActiveId =
-        activeVehicleInstanceId === vehicleInstanceId
-          ? res.ownedVehicles[0]?.instanceId || null
-          : activeVehicleInstanceId;
+      const soldActive = activeVehicleInstanceId === vehicleInstanceId;
+      const nextActiveId = soldActive
+        ? res.ownedVehicles[0]?.instanceId || null
+        : activeVehicleInstanceId;
       setEconomy(res.economy);
       setOwnedVehicles(res.ownedVehicles);
       setActiveVehicleInstanceId(nextActiveId);
-      if (activeVehicleInstanceId === vehicleInstanceId) {
+      if (soldActive) {
+        passengersRef.current = [];
         setPassengers([]);
+        setActiveRoute(null);
       }
       engineRef.current?.playChangeCoinsSfx();
       void persistCareer({
         economy: res.economy,
         ownedVehicles: res.ownedVehicles,
         activeVehicleInstanceId: nextActiveId,
+        ...(soldActive ? { passengersOnBoard: [], activeRoute: null } : {}),
       });
       showToast(
         `Sold ${VEHICLE_SPECS[target.classId].name} (${target.plateNumber}) at ${dealership.name} for ₦${salePriceNaira.toLocaleString()}!`,
@@ -1383,20 +1882,26 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         weather,
         rushHourMultiplier: 1.0,
       });
-      if (route) setActiveRoute(route);
+      if (route) {
+        setActiveRoute(route);
+        void persistCareer({ activeRoute: route });
+        showToast(`GPS locked to ${dealership.name}. Drive there.`);
+      } else {
+        showToast(`${dealership.name} is not a legal drive in this vehicle.`);
+      }
       setAutoShopOpen(false);
-      showToast(`GPS locked to ${dealership.name}.`);
     },
-    [activeVehicle?.classId, showToast, telemetry.playerX, telemetry.playerZ, weather],
+    [activeVehicle?.classId, persistCareer, showToast, telemetry.playerX, telemetry.playerZ, weather],
   );
 
   const handleVisitDealership = useCallback(
     (dealership: AutoDealershipData) => {
+      if (bridge.mode === 'trc_production') return;
       engineRef.current?.teleportToAutoShop(dealership.id);
       setActiveDealershipId(dealership.id);
       showToast(`Arrived at ${dealership.name} showroom forecourt.`);
     },
-    [showToast],
+    [bridge.mode, showToast],
   );
 
   const handleSetGpsToPartsShop = useCallback(
@@ -1410,20 +1915,26 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         weather,
         rushHourMultiplier: 1.0,
       });
-      if (route) setActiveRoute(route);
+      if (route) {
+        setActiveRoute(route);
+        void persistCareer({ activeRoute: route });
+        showToast(`GPS locked to ${shop.name}. Drive there.`);
+      } else {
+        showToast(`${shop.name} is not a legal drive in this vehicle.`);
+      }
       setPartsShopOpen(false);
-      showToast(`GPS locked to ${shop.name}.`);
     },
-    [activeVehicle?.classId, showToast, telemetry.playerX, telemetry.playerZ, weather],
+    [activeVehicle?.classId, persistCareer, showToast, telemetry.playerX, telemetry.playerZ, weather],
   );
 
   const handleVisitPartsShop = useCallback(
     (shop: AutoPartsShopData) => {
+      if (bridge.mode === 'trc_production') return;
       engineRef.current?.teleportToPartsShop(shop.id);
       setActivePartsShopId(shop.id);
       showToast(`Pulled up at ${shop.name} spare parts depot.`);
     },
-    [showToast],
+    [bridge.mode, showToast],
   );
 
   const handleClearAdCampaign = useCallback(
@@ -1439,6 +1950,11 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   // Interactive Boarding & Conductor Fare Desk Handlers
   const handleBoardSpecificPassenger = useCallback(
     (worldPassengerId: string) => {
+      const veh = activeVehicleRef.current;
+      if (veh && VEHICLE_SPECS[veh.classId].requiresConductor && !hiredConductorRef.current) {
+        showToast('Hire a conductor before this Danfo can take passengers.');
+        return;
+      }
       const ok = engineRef.current?.boardSpecificPassenger(worldPassengerId);
       if (ok) {
         showToast('Passenger walking to door — collect their fare once seated!');
@@ -1448,6 +1964,11 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   );
 
   const handleBoardAllAtStop = useCallback(() => {
+    const veh = activeVehicleRef.current;
+    if (veh && VEHICLE_SPECS[veh.classId].requiresConductor && !hiredConductorRef.current) {
+      showToast('Hire a conductor before this Danfo can take passengers.');
+      return;
+    }
     const count = engineRef.current?.beginBoardingAtCurrentStop() || 0;
     if (count > 0) {
       setBoardingDeskTab('fares');
@@ -1500,26 +2021,42 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         timeLabel,
         ticketSequence: seq,
         conductor: hiredConductorRef.current,
+        purseNaira: economyRef.current.currentDayCash,
       });
 
-      setPassengers((prev) =>
-        prev.map((p) => (p.id === passengerId ? result.updatedPassenger : p)),
-      );
       pushCrowdReaction(result.reaction);
 
       if (result.ok && result.ticket) {
+        passengersRef.current = passengersRef.current.map((p) =>
+          p.id === passengerId ? result.updatedPassenger : p,
+        );
+        economyRef.current = {
+          ...economyRef.current,
+          currentDayCash: economyRef.current.currentDayCash + result.fareCollectedNaira,
+        };
         ticketSeqRef.current += 1;
         setTotalTicketsIssued((n) => n + 1);
         setLastIssuedTicket(result.ticket);
-        setEconomy((prev) =>
-          recordFareCollection(
-            prev,
-            result.fareCollectedNaira,
-            `Ticket #${result.ticket!.ticketNumber} (${target.name} → ${target.destinationName})`,
-            timeLabel,
-            0,
-          ),
-        );
+        setPassengers((prev) => {
+          const nextPassengers = prev.map((p) =>
+            p.id === passengerId ? result.updatedPassenger : p,
+          );
+          setEconomy((econ) => {
+            const nextEcon = recordFareCollection(
+              econ,
+              result.fareCollectedNaira,
+              `Ticket #${result.ticket!.ticketNumber} (${target.name} → ${target.destinationName})`,
+              timeLabel,
+              0,
+            );
+            void persistCareerRef.current({
+              economy: nextEcon,
+              passengersOnBoard: nextPassengers,
+            });
+            return nextEcon;
+          });
+          return nextPassengers;
+        });
         if (duelRef.current && duelRef.current.status === 'active') {
           setDuelState((prev) =>
             prev
@@ -1554,6 +2091,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
     let totalChangeGiven = 0;
     let totalMoodDelta = 0;
     let latestTicket: IssuedTicketRecord | null = null;
+    let purseNaira = economyRef.current.currentDayCash;
     const updatedMap = new Map<string, ActivePassenger>();
 
     for (const pax of unpaid) {
@@ -1565,10 +2103,15 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         timeLabel,
         ticketSequence: seq,
         conductor: hiredConductorRef.current,
+        purseNaira,
       });
       if (res.ok && res.ticket) {
         ticketSeqRef.current += 1;
         totalCollected += res.fareCollectedNaira;
+        purseNaira += res.fareCollectedNaira;
+        passengersRef.current = passengersRef.current.map((p) =>
+          p.id === pax.id ? res.updatedPassenger : p,
+        );
         totalChangeGiven += res.changeGivenNaira;
         totalMoodDelta += res.moodDelta;
         latestTicket = res.ticket;
@@ -1576,20 +2119,35 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       }
     }
 
-    if (updatedMap.size === 0) return;
+    if (updatedMap.size === 0) {
+      showToast("Today's cash cannot make change for these fares. Ask each passenger for small money.");
+      return;
+    }
+    economyRef.current = {
+      ...economyRef.current,
+      currentDayCash: economyRef.current.currentDayCash + totalCollected,
+    };
 
-    setPassengers((prev) => prev.map((p) => updatedMap.get(p.id) || p));
     setTotalTicketsIssued((n) => n + updatedMap.size);
     if (latestTicket) setLastIssuedTicket(latestTicket);
-    setEconomy((prev) =>
-      recordFareCollection(
-        prev,
-        totalCollected,
-        `Issued ${updatedMap.size} transit tickets (${telemetry.currentDistrictName})`,
-        timeLabel,
-        0,
-      ),
-    );
+    setPassengers((prev) => {
+      const nextPassengers = prev.map((p) => updatedMap.get(p.id) || p);
+      setEconomy((econ) => {
+        const nextEcon = recordFareCollection(
+          econ,
+          totalCollected,
+          `Issued ${updatedMap.size} transit tickets (${telemetry.currentDistrictName})`,
+          timeLabel,
+          0,
+        );
+        void persistCareerRef.current({
+          economy: nextEcon,
+          passengersOnBoard: nextPassengers,
+        });
+        return nextEcon;
+      });
+      return nextPassengers;
+    });
     if (duelRef.current && duelRef.current.status === 'active') {
       setDuelState((prev) =>
         prev ? { ...prev, playerEarningsNaira: prev.playerEarningsNaira + totalCollected } : prev,
@@ -1611,7 +2169,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       window.setTimeout(() => engineRef.current?.playChangeCoinsSfx(), 130);
     }
     window.setTimeout(() => engineRef.current?.playCrowdReactionSfx('cheer'), 250);
-  }, [pushCrowdReaction, telemetry.currentDistrictName, telemetry.nearestStopName]);
+  }, [pushCrowdReaction, showToast, telemetry.currentDistrictName, telemetry.nearestStopName]);
 
   const handleAlightSpecificPassenger = useCallback((passengerId: string) => {
     engineRef.current?.alightSpecificPassenger(passengerId);
@@ -1625,15 +2183,17 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
   }, [showToast, telemetry.nearestStopId, telemetry.nearestStopName]);
 
   const handleCycleWeather = useCallback(() => {
+    if (bridge.mode === 'trc_production') return;
     const order: WeatherType[] = ['clear', 'overcast', 'light_rain', 'heavy_rain'];
     setWeather((w) => {
       const next = order[(order.indexOf(w) + 1) % order.length];
       showToast(`Lagos Weather: ${next.replace('_', ' ').toUpperCase()}`);
       return next;
     });
-  }, [showToast]);
+  }, [bridge.mode, showToast]);
 
   const handleAdvanceTimePreset = useCallback(() => {
+    if (bridge.mode === 'trc_production') return;
     // Cycle between Morning Rush (08:30), Lagos Twilight (18:10), and Lagos Night (21:30)
     setWorldTimeMinutes((m) => {
       if (m < 17 * 60) {
@@ -1647,7 +2207,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
       showToast('Lagos Morning Rush (08:30) — High commuter demand');
       return 8 * 60 + 30;
     });
-  }, [showToast]);
+  }, [bridge.mode, showToast]);
 
   const handleMixamoAssetLoaded = useCallback(
     (payload: {
@@ -1795,6 +2355,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           onTouchInput={(input) => engineRef.current?.setTouchInput(input)}
           onCycleWeather={handleCycleWeather}
           onAdvanceTimePreset={handleAdvanceTimePreset}
+          allowWorldOverrides={bridge.mode !== 'trc_production'}
         />
       )}
 
@@ -1817,6 +2378,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
             distanceToNearestStopM={telemetry.distanceToNearestStopM}
             speedKmh={telemetry.speedKmh}
             waitingCommuters={telemetry.waitingCommuters}
+            walkingToDoorCount={telemetry.walkingToDoorCount}
             passengers={passengers}
             cabinMoodScore={cabinMoodScore}
             lastIssuedTicket={lastIssuedTicket}
@@ -1877,13 +2439,10 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           }}
           onBuyVehicle={handlePurchaseVehicle}
           onSellVehicle={handleSellVehicle}
-          onSelectActiveVehicle={(id) => {
-            setActiveVehicleInstanceId(id);
-            setPassengers([]);
-            showToast('Switched active commercial fleet vehicle.');
-          }}
+          onSelectActiveVehicle={handleSelectVehicle}
           onSetGpsToDealership={handleSetGpsToDealership}
           onVisitDealership={handleVisitDealership}
+          allowInstantVisit={bridge.mode !== 'trc_production'}
         />
       )}
 
@@ -1905,6 +2464,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           onBuyAndInstallUpgrade={handleBuyAndInstallUpgrade}
           onSetGpsToShop={handleSetGpsToPartsShop}
           onVisitShop={handleVisitPartsShop}
+          allowInstantVisit={bridge.mode !== 'trc_production'}
         />
       )}
 
@@ -1939,7 +2499,7 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
         </div>
       )}
 
-      {/* 5. CONTEXTUAL ENCOUNTER MODAL (Agbero, Group Offer, Robbery, LASTMA, Fuel, Mechanic) */}
+      {/* 5. CONTEXTUAL ENCOUNTER MODAL (Agbero, Group Offer, Robbery, LASTMA, Fuel) */}
       {phase === 'playing' && activeEncounter && (
         <EncounterModal
           encounter={activeEncounter}
@@ -1949,11 +2509,6 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           fuelStation={
             activeEncounter.kind === 'fuel_station'
               ? FUEL_STATIONS.find((s) => s.id === activeEncounter.stationId)
-              : undefined
-          }
-          mechanic={
-            activeEncounter.kind === 'mechanic'
-              ? MECHANIC_WORKSHOPS.find((m) => m.id === activeEncounter.workshopId)
               : undefined
           }
           fuelScarcityActive={fuelScarcityActive}
@@ -1968,13 +2523,14 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               `Agbero park ticket at ${activeEncounter.kind === 'agbero' ? activeEncounter.locationName : 'Lagos Park'}`,
               timeLabel,
             );
+            if (!res.ok) {
+              showToast(res.reason || 'Insufficient funds for the park levy.');
+              return;
+            }
             setEconomy(res.economy);
             setActiveEncounter(null);
-            showToast(
-              res.ok
-                ? `Paid ₦${amount.toLocaleString()} loading ticket. Park cleared.`
-                : res.reason || 'Insufficient funds.',
-            );
+            void persistCareer({ economy: res.economy });
+            showToast(`Paid ₦${amount.toLocaleString()} loading ticket. Park cleared.`);
           }}
           onAgberoNegotiate={() => {
             if (activeEncounter.kind !== 'agbero') return;
@@ -1987,60 +2543,66 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           onAgberoRefuse={() => {
             setActiveEncounter(null);
             if (activeVehicle) {
-              setOwnedVehicles((prev) =>
-                prev.map((v) =>
-                  v.instanceId === activeVehicle.instanceId
-                    ? { ...v, condition: Math.max(20, v.condition - 6) }
-                    : v,
-                ),
+              const damaged = ownedVehicles.map((v) =>
+                v.instanceId === activeVehicle.instanceId
+                  ? { ...v, condition: Math.max(20, v.condition - 6) }
+                  : v,
               );
+              setOwnedVehicles(damaged);
+              void persistCareer({ ownedVehicles: damaged });
             }
             showToast('Pulled off without paying! Agberos banged the vehicle body (-6% condition).');
           }}
           onGroupAccept={() => {
             if (activeEncounter.kind !== 'group_offer' || !activeVehicle) return;
             const offer = activeEncounter.offer;
+            if (telemetry.speedKmh > 16) {
+              showToast('Stop the vehicle. The charter walks to the door only while you are stopped.');
+              return;
+            }
             const destNode = NODE_MAP[offer.destinationNodeId];
             const check = evaluateGroupPickupEligibility({
               groupSize: offer.groupSize,
               vehicleClass: activeVehicle.classId,
-              currentOccupancy: passengers.length,
+              currentOccupancy:
+                passengersRef.current.length + (engineRef.current?.countWalkingToDoor() ?? 0),
               destinationIsIslandRestricted: Boolean(destNode?.isIslandRestricted),
+              conductorHired: Boolean(hiredConductorRef.current),
             });
             if (!check.eligible) {
               showToast(check.reason || 'Group cannot board.');
               setActiveEncounter(null);
               return;
             }
-            const timeLabel = formatWorldClock(worldTimeRef.current);
+            const engine = engineRef.current;
+            if (!engine) return;
             const perHead = Math.round(offer.offeredTotalFareNaira / offer.groupSize);
-            const groupPax: ActivePassenger[] = Array.from({ length: offer.groupSize }, (_, i) => ({
-              id: `grp_${offer.id}_p${i}`,
-              name: `Charter Passenger ${i + 1}`,
-              archetype: 'commuter',
-              originNodeId: offer.originNodeId,
-              destinationNodeId: offer.destinationNodeId,
+            const members = Array.from({ length: offer.groupSize }, (_, i) => {
+              const gender = i % 2 === 0 ? ('male' as const) : ('female' as const);
+              const id = `grp_${offer.id}_p${i}`;
+              return {
+                id,
+                name: getLagosCommuterName(id, gender),
+                gender,
+                destinationNodeId: offer.destinationNodeId,
+                destinationName: offer.destinationName,
+                fareNaira: perHead,
+                skinTone: SKIN_TONES[i % SKIN_TONES.length].hex,
+                shirtColor: SHIRT_COLORS[i % SHIRT_COLORS.length].hex,
+                trouserColor: '#1f2937',
+              };
+            });
+            const spawned = engine.beginCharterBoarding(offer.id, members);
+            if (spawned !== offer.groupSize) {
+              showToast('The charter could not gather at this stop.');
+              return;
+            }
+            charterPendingRef.current = {
+              groupId: offer.id,
+              willAttemptRobbery: offer.willAttemptRobbery,
               destinationName: offer.destinationName,
-              fareNaira: perHead,
-              farePaid: true,
-              seatIndex: passengers.length + i,
-              state: 'seated',
-              patience: 100,
-              skinTone: '#5c3621',
-              shirtColor: '#2c3e50',
-              trouserColor: '#1f2937',
-              gender: i % 2 === 0 ? 'male' : 'female',
-            }));
-            setPassengers((prev) => [...prev, ...groupPax]);
-            setEconomy((prev) =>
-              recordFareCollection(
-                prev,
-                offer.offeredTotalFareNaira,
-                `Group charter (${offer.groupSize} pax) to ${offer.destinationName}`,
-                timeLabel,
-                0,
-              ),
-            );
+              destinationNodeId: offer.destinationNodeId,
+            };
             const route = computeRoutePlan({
               fromNodeId: offer.originNodeId,
               toNodeId: offer.destinationNodeId,
@@ -2049,12 +2611,10 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               rushHourMultiplier: 1.0,
             });
             setActiveRoute(route);
-            if (offer.willAttemptRobbery) {
-              setPendingRobberyArmed(true);
-            }
+            if (route) engine.sayConductor(route.conductorNote);
             setActiveEncounter(null);
             showToast(
-              `Boarded ${offer.groupSize} charter passengers for ₦${offer.offeredTotalFareNaira.toLocaleString()} → ${offer.destinationName}.`,
+              `${offer.groupSize} charter passengers are walking to the door. Stay stopped until they all board.`,
             );
           }}
           onGroupDecline={() => {
@@ -2063,20 +2623,20 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           }}
           onRobberyResolve={(choice) => {
             const timeLabel = formatWorldClock(worldTimeRef.current);
+            let nextEcon = economy;
+            let toast = 'Reached Police Patrol Post safely! Threat fled — zero cash lost.';
             if (choice === 'cooperate') {
-              const { economy: nextEcon, stolenNaira } = applyRobberyLoss(
+              const loss = applyRobberyLoss(
                 economy,
                 0.85,
                 timeLabel,
                 'Roadside robbery — cooperated to protect vehicle',
               );
-              setEconomy(nextEcon);
-              showToast(
-                `Lost ₦${stolenNaira.toLocaleString()} from today’s cash. Banked savings (₦${nextEcon.bankedSavings.toLocaleString()}) remained 100% protected!`,
-              );
+              nextEcon = loss.economy;
+              toast = `Lost ₦${loss.stolenNaira.toLocaleString()} from today’s cash. Banked savings (₦${nextEcon.bankedSavings.toLocaleString()}) remained 100% protected!`;
             } else if (choice === 'distract') {
               const success = Math.random() < (hiredConductor ? 0.65 : 0.4);
-              const { economy: nextEcon, stolenNaira } = applyRobberyLoss(
+              const loss = applyRobberyLoss(
                 economy,
                 success ? 0.25 : 0.95,
                 timeLabel,
@@ -2084,30 +2644,30 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
                   ? 'Roadside robbery — partial escape via distraction'
                   : 'Roadside robbery — distraction failed',
               );
-              setEconomy(nextEcon);
-              showToast(
-                success
-                  ? `Distraction worked! Only ₦${stolenNaira.toLocaleString()} taken; Banked savings untouched.`
-                  : `Distraction failed! Lost ₦${stolenNaira.toLocaleString()} today’s cash; Banked savings protected.`,
+              nextEcon = loss.economy;
+              toast = success
+                ? `Distraction worked! Only ₦${loss.stolenNaira.toLocaleString()} taken; Banked savings untouched.`
+                : `Distraction failed! Lost ₦${loss.stolenNaira.toLocaleString()} today’s cash; Banked savings protected.`;
+            } else if (Math.random() >= 0.55) {
+              const loss = applyRobberyLoss(
+                economy,
+                0.65,
+                timeLabel,
+                'Roadside robbery — swerved toward checkpoint',
               );
-            } else {
-              const escaped = Math.random() < 0.55;
-              if (escaped) {
-                showToast('Reached Police Patrol Post safely! Threat fled — zero cash lost.');
-              } else {
-                const { economy: nextEcon, stolenNaira } = applyRobberyLoss(
-                  economy,
-                  0.65,
-                  timeLabel,
-                  'Roadside robbery — swerved toward checkpoint',
-                );
-                setEconomy(nextEcon);
-                showToast(
-                  `Lost ₦${stolenNaira.toLocaleString()} today’s cash before reaching patrol post. Banked savings protected.`,
-                );
-              }
+              nextEcon = loss.economy;
+              toast = `Lost ₦${loss.stolenNaira.toLocaleString()} today’s cash before reaching patrol post. Banked savings protected.`;
             }
-            setPassengers((prev) => prev.filter((p) => !p.id.startsWith('grp_')));
+            setEconomy(nextEcon);
+            setPassengers((prev) => {
+              const nextPassengers = prev.filter((p) => !p.id.startsWith('grp_'));
+              void persistCareer({
+                economy: nextEcon,
+                passengersOnBoard: nextPassengers,
+              });
+              return nextPassengers;
+            });
+            showToast(toast);
             setActiveEncounter(null);
           }}
           onEnforcementPay={(fineNaira) => {
@@ -2120,9 +2680,13 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               timeLabel,
               true,
             );
+            if (!res.ok) {
+              showToast(res.reason || 'Insufficient funds for the LASTMA fine.');
+              return;
+            }
             setEconomy(res.economy);
             setActiveEncounter(null);
-            // Escort prohibited vehicle back to Mainland side of bridge
+            void persistCareer({ economy: res.economy });
             engineRef.current?.teleportToNode('oyingbo_hub');
             showToast(
               `Paid ₦${fineNaira.toLocaleString()} LASTMA fine and returned to Oyingbo Mainland corridor.`,
@@ -2132,14 +2696,35 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
             if (activeEncounter.kind !== 'fuel_station' || !activeVehicle) return;
             const st = FUEL_STATIONS.find((s) => s.id === activeEncounter.stationId);
             if (!st) return;
-            const unitPrice = getEffectiveFuelPricePerLiter(st, fuelScarcityActive, isBlackMarket);
-            const totalCost = liters * unitPrice + (useConductorErrand ? 1_200 : 0);
+            const pumpDry = fuelScarcityActive && st.priceRank <= 2;
+            const buyingBlackMarket = isBlackMarket || (useConductorErrand && pumpDry);
+            if (
+              !fuelPumpSaleAllowed({
+                priceRank: st.priceRank,
+                scarcityActive: fuelScarcityActive,
+                blackMarket: buyingBlackMarket,
+              })
+            ) {
+              showToast(`${st.brand} pumps are dry today. Black-market fuel is the only supply here.`);
+              return;
+            }
+            const maxTank = getEffectiveFuelTankLiters(
+              activeVehicle.classId,
+              activeVehicle.installedUpgrades,
+            );
+            const litersBought = fuelLitersThatFit(liters, activeVehicle.fuelLiters, maxTank);
+            if (litersBought <= 0) {
+              showToast('The tank is already full.');
+              return;
+            }
+            const unitPrice = getEffectiveFuelPricePerLiter(st, fuelScarcityActive, buyingBlackMarket);
+            const totalCost = litersBought * unitPrice + (useConductorErrand ? 1_200 : 0);
             const timeLabel = formatWorldClock(worldTimeRef.current);
             const res = recordOperatingExpense(
               economy,
               totalCost,
               'fuel',
-              `${isBlackMarket ? 'Black-market' : st.brand} fuel (${liters}L)`,
+              `${buyingBlackMarket ? 'Black-market' : st.brand} fuel (${litersBought}L)`,
               timeLabel,
               true,
             );
@@ -2147,54 +2732,17 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               showToast(res.reason || 'Insufficient funds for fuel.');
               return;
             }
-            const maxTank = getEffectiveFuelTankLiters(
-              activeVehicle.classId,
-              activeVehicle.installedUpgrades,
+            const fueledVehicles = ownedVehicles.map((v) =>
+              v.instanceId === activeVehicle.instanceId
+                ? { ...v, fuelLiters: Math.min(maxTank, v.fuelLiters + litersBought) }
+                : v,
             );
             setEconomy(res.economy);
-            setOwnedVehicles((prev) =>
-              prev.map((v) =>
-                v.instanceId === activeVehicle.instanceId
-                  ? { ...v, fuelLiters: Math.min(maxTank, v.fuelLiters + liters) }
-                  : v,
-              ),
-            );
+            setOwnedVehicles(fueledVehicles);
+            void persistCareer({ economy: res.economy, ownedVehicles: fueledVehicles });
             engineRef.current?.playFuelPumpGlugSfx();
             setActiveEncounter(null);
-            showToast(`Refueled +${liters}L for ₦${totalCost.toLocaleString()}.`);
-          }}
-          onRepair={(part, cost) => {
-            if (!activeVehicle) return;
-            const timeLabel = formatWorldClock(worldTimeRef.current);
-            const res = recordOperatingExpense(
-              economy,
-              cost,
-              'repair',
-              `Mechanic workshop repair (${part})`,
-              timeLabel,
-              true,
-            );
-            if (!res.ok) {
-              showToast(res.reason || 'Insufficient funds for repair.');
-              return;
-            }
-            setEconomy(res.economy);
-            setOwnedVehicles((prev) =>
-              prev.map((v) => {
-                if (v.instanceId !== activeVehicle.instanceId) return v;
-                const eng = part === 'engine' || part === 'full' ? 100 : v.engineHealth;
-                const tyr = part === 'tyres' || part === 'full' ? 100 : v.tyreHealth;
-                const brk = part === 'brakes' || part === 'full' ? 100 : v.brakeHealth;
-                return {
-                  ...v,
-                  engineHealth: eng,
-                  tyreHealth: tyr,
-                  brakeHealth: brk,
-                  condition: Math.round((eng + tyr + brk) / 3),
-                };
-              }),
-            );
-            showToast(`Completed ${part} repair for ₦${cost.toLocaleString()}.`);
+            showToast(`Refueled +${litersBought}L for ₦${totalCost.toLocaleString()}.`);
           }}
         />
       )}
@@ -2219,12 +2767,16 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
           settings={settings}
           onClose={() => setHubOpen(false)}
           onPurchaseVehicle={handlePurchaseVehicle}
-          onSelectVehicle={(id) => {
-            setActiveVehicleInstanceId(id);
-            setPassengers([]);
+          onSelectVehicle={handleSelectVehicle}
+          onHireConductor={(cid) => {
+            setHiredConductorId(cid);
+            void persistCareer({ hiredConductorId: cid });
           }}
-          onHireConductor={(cid) => setHiredConductorId(cid)}
-          onSelectRoute={(r) => setActiveRoute(r)}
+          onSelectRoute={(r) => {
+            setActiveRoute(r);
+            void persistCareer({ activeRoute: r });
+            if (r) engineRef.current?.sayConductor(r.conductorNote);
+          }}
           onTeleportToNode={(nodeId) => {
             engineRef.current?.teleportToNode(nodeId);
             showToast(`Jumped to ${NODE_MAP[nodeId]?.name || nodeId}.`);
@@ -2238,35 +2790,96 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               showToast(`Banked ₦${depositedNaira.toLocaleString()} into robbery-protected savings.`);
             }
           }}
+          onWithdrawFloat={(amount) => {
+            const timeLabel = formatWorldClock(worldTimeRef.current);
+            const { economy: nextEcon, withdrawnNaira } = withdrawChangeFloat(economy, amount, timeLabel);
+            if (withdrawnNaira <= 0) {
+              showToast('The bank has no savings to draw.');
+              return;
+            }
+            setEconomy(nextEcon);
+            void persistCareer({ economy: nextEcon });
+            showToast(
+              `Drew ₦${withdrawnNaira.toLocaleString()} into today’s cash. A robbery can take this until you bank it again.`,
+            );
+          }}
           onEndShiftNextDay={() => {
-            const nextEcon = advanceCareerDay(
+            const rolled = advanceCareerDay(
               economy,
               hiredConductor?.dailyWageNaira || 0,
               formatWorldClock(worldTimeRef.current),
             );
+            const nextEcon = rolled.economy;
+            const scarce = fuelScarcityForCareerDay(nextEcon.currentDay);
             setEconomy(nextEcon);
+            if (!rolled.wagePaid) setHiredConductorId(null);
             setWorldTimeMinutes(7 * 60 + 30);
-            void persistCareer({ economy: nextEcon, worldTimeMinutes: 7 * 60 + 30 });
-            showToast(`Started Career Day ${nextEcon.currentDay} — fresh morning rush in Lagos!`);
+            setFuelScarcityActive(scarce);
+            setWeather('clear');
+            void persistCareer({
+              economy: nextEcon,
+              worldTimeMinutes: 7 * 60 + 30,
+              fuelScarcityActive: scarce,
+              weather: 'clear',
+              ...(rolled.wagePaid ? {} : { hiredConductorId: null }),
+            });
+            void submitSeasonStanding(nextEcon);
+            showToast(
+              !rolled.wagePaid
+                ? `Day ${nextEcon.currentDay}. The conductor left — ₦${rolled.wageShortfall.toLocaleString()} wage was not in the bank.`
+                : scarce
+                  ? `Day ${nextEcon.currentDay} starts with fuel scarcity. The cheaper pumps are dry.`
+                  : `Started Career Day ${nextEcon.currentDay} — fresh morning rush in Lagos!`,
+            );
           }}
           onAcceptCargo={(contractId, negotiatedPrice) => {
             const target = cargoContracts.find((c) => c.id === contractId);
-            if (!target) return;
-            setCargoContracts((prev) =>
-              prev.map((c) =>
-                c.id === contractId
-                  ? { ...c, status: 'accepted', negotiatedPriceNaira: negotiatedPrice }
-                  : c,
-              ),
-            );
-            const route = computeRoutePlan({
+            if (!target) return false;
+            if (!activeVehicle) {
+              showToast('Buy a vehicle before accepting a cargo contract.');
+              return false;
+            }
+            if (!vehicleCanHaulCargo(activeVehicle.classId, target.minVehicleClass)) {
+              showToast(
+                `${VEHICLE_SPECS[activeVehicle.classId].name} cannot haul this load. You need a ${VEHICLE_SPECS[target.minVehicleClass].name}.`,
+              );
+              return false;
+            }
+            const toPickup = computeRoutePlan({
               fromNodeId: nearestNodeId,
               toNodeId: target.originNodeId,
-              vehicleClass: activeVehicle?.classId || 'keke_napep',
+              vehicleClass: activeVehicle.classId,
               weather,
-              rushHourMultiplier: 1.0,
+              rushHourMultiplier: 1,
             });
-            setActiveRoute(route);
+            const toDelivery = computeRoutePlan({
+              fromNodeId: target.originNodeId,
+              toNodeId: target.destinationNodeId,
+              vehicleClass: activeVehicle.classId,
+              weather,
+              rushHourMultiplier: 1,
+            });
+            if (!toPickup || !toDelivery) {
+              showToast(
+                `${VEHICLE_SPECS[activeVehicle.classId].name} has no legal road for this run to ${target.destinationName}.`,
+              );
+              return false;
+            }
+            const nextContracts = cargoContracts.map((c) =>
+              c.id === contractId
+                ? {
+                    ...c,
+                    status: 'accepted' as const,
+                    negotiatedPriceNaira: negotiatedPrice,
+                    acceptedAtSimSec: performance.now() / 1000,
+                  }
+                : c,
+            );
+            setCargoContracts(nextContracts);
+            setActiveRoute(toPickup);
+            void persistCareer({ cargoContracts: nextContracts, activeRoute: toPickup });
+            engineRef.current?.sayConductor(toPickup.conductorNote);
+            return true;
           }}
           onBookAdCampaign={async (input) => {
             const res = await bridge.advertising.submitCampaignBooking(input);
@@ -2306,8 +2919,14 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
             setPhase('spectating');
           }}
           onUpdateSettings={(patch) => setSettings((s) => ({ ...s, ...patch }))}
-          onSetWeather={(w) => setWeather(w)}
-          onToggleScarcity={() => setFuelScarcityActive((v) => !v)}
+          onSetWeather={(w) => {
+            if (bridge.mode === 'trc_production') return;
+            setWeather(w);
+          }}
+          onToggleScarcity={() => {
+            if (bridge.mode === 'trc_production') return;
+            setFuelScarcityActive((v) => !v);
+          }}
           onSaveNow={() => {
             void persistCareer();
           }}
@@ -2357,9 +2976,8 @@ export const TRCDanfoGame: React.FC<TRCDanfoGameProps> = ({
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  await persistCareer();
-                  showToast('Career progress saved locally.');
+                onClick={() => {
+                  void persistCareer(undefined, true);
                 }}
                 className="w-full py-2.5 rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-semibold text-sm cursor-pointer"
               >

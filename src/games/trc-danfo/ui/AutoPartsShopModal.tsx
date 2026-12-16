@@ -41,6 +41,7 @@ interface AutoPartsShopModalProps {
   ) => void;
   onSetGpsToShop: (shop: AutoPartsShopData) => void;
   onVisitShop: (shop: AutoPartsShopData) => void;
+  allowInstantVisit?: boolean;
 }
 
 export const AutoPartsShopModal: React.FC<AutoPartsShopModalProps> = ({
@@ -56,6 +57,7 @@ export const AutoPartsShopModal: React.FC<AutoPartsShopModalProps> = ({
   onBuyAndInstallUpgrade,
   onSetGpsToShop,
   onVisitShop,
+  allowInstantVisit = true,
 }) => {
   const [tab, setTab] = useState<'consumables' | 'upgrades'>('consumables');
 
@@ -296,6 +298,7 @@ export const AutoPartsShopModal: React.FC<AutoPartsShopModalProps> = ({
                     >
                       <Navigation className="w-3 h-3" /> GPS
                     </button>
+                    {allowInstantVisit && (
                     <button
                       type="button"
                       onClick={() => onVisitShop(entry.shop)}
@@ -303,6 +306,7 @@ export const AutoPartsShopModal: React.FC<AutoPartsShopModalProps> = ({
                     >
                       Visit Shop
                     </button>
+                    )}
                   </div>
                 </div>
               ))}

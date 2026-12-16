@@ -21,6 +21,13 @@ import {
   type BundledMixamoLibrary,
   type LoadedMixamoCharacter,
 } from '../characters/mixamoPipeline';
+import { resolveCharterBoarding } from '../encounters/encounterService';
+import {
+  createUalCharacter,
+  type UalCharacter,
+  type UalRole,
+  type UniversalAnimationLibrary,
+} from '../characters/universalAnimationLibrary';
 import {
   calculateTenderedDenomination,
   getLagosCommuterArchetype,
@@ -84,6 +91,20 @@ export interface WorldPassengerActor {
   shirtColor: string;
   trouserColor: string;
   gender: 'male' | 'female';
+  groupId?: string;
+  ual?: UalCharacter;
+}
+
+export interface CharterWalkerSpec {
+  id: string;
+  name: string;
+  gender: 'male' | 'female';
+  destinationNodeId: string;
+  destinationName: string;
+  fareNaira: number;
+  skinTone: string;
+  shirtColor: string;
+  trouserColor: string;
 }
 
 interface RoadsideNpcActor {
@@ -116,6 +137,9 @@ export interface TrafficAndPedestrianSystem {
     freeSeats: number,
     allowIslandDestinations: boolean,
   ) => WorldPassengerActor[];
+  spawnCharterGroup: (nodeId: string, groupId: string, members: CharterWalkerSpec[]) => WorldPassengerActor[];
+  attachUniversalLibrary: (library: UniversalAnimationLibrary) => void;
+  countWalkingToDoor: () => number;
   spawnAlightingPassenger: (
     doorWorldX: number,
     doorWorldZ: number,
@@ -133,6 +157,8 @@ export interface TrafficAndPedestrianSystem {
     rushHourMultiplier: number;
     isGreenAtNode: (nodeId: string, elapsedSec: number) => boolean;
     onPassengerReachedDoor: (actor: WorldPassengerActor) => void;
+    onCharterGroupBoarded: (members: WorldPassengerActor[]) => void;
+    onCharterGroupAborted: (groupId: string) => void;
   }) => void;
   dispose: () => void;
 }
@@ -150,6 +176,7 @@ export function createTrafficAndPedestrianSystem(
   const transientWalkers: {
     rig: ArticulatedHumanRig;
     mixamoRig?: LoadedMixamoCharacter;
+    ual?: UalCharacter;
     x: number;
     z: number;
     vx: number;
@@ -158,17 +185,19 @@ export function createTrafficAndPedestrianSystem(
     phase: number;
   }[] = [];
   let mixamoLibrary: BundledMixamoLibrary | null = null;
+  let ualLibrary: UniversalAnimationLibrary | null = null;
   let disposed = false;
+  const settledCharters = new Set<string>();
 
   // 1. Spawn diverse Lagos traffic fleet covering ALL 19 supplied GLB vehicle models
   // Prioritize iconic Lagos vehicles (Danfo, Korope, Keke, Buses, Okada, LAWMA Truck, SUVs & Sedans) first
   const orderedCatalog = [
     ...VEHICLE_GLB_CATALOG.filter((v) =>
-      ['lagos_danfo_bus', 'korope_bus', 'keke_napep', 'city_transit_bus', 'blue_motocross_bike', 'green_garbage_truck', 'champagne_gold_suv', 'green_sedan_car'].includes(v.id),
+      ['lagos_danfo_bus', 'korope_bus', 'keke_napep', 'city_transit_bus', 'blue_motocross_bike', 'green_garbage_truck', 'champagne_gold_suv', 'green_sedan_car', 'beige_sedan_car', 'black_city_taxi', 'cream_hatchback_car', 'family_sedan_1990s'].includes(v.id),
     ),
     ...VEHICLE_GLB_CATALOG.filter(
       (v) =>
-        !['lagos_danfo_bus', 'korope_bus', 'keke_napep', 'city_transit_bus', 'blue_motocross_bike', 'green_garbage_truck', 'champagne_gold_suv', 'green_sedan_car'].includes(v.id),
+        !['lagos_danfo_bus', 'korope_bus', 'keke_napep', 'city_transit_bus', 'blue_motocross_bike', 'green_garbage_truck', 'champagne_gold_suv', 'green_sedan_car', 'beige_sedan_car', 'black_city_taxi', 'cream_hatchback_car', 'family_sedan_1990s'].includes(v.id),
     ),
   ];
   const totalTraffic = isSoftwareGl ? 19 : 28;
@@ -310,7 +339,23 @@ export function createTrafficAndPedestrianSystem(
     }
 
     worldPassengers.push(actor);
+    dressWithUal(actor);
     return actor;
+  };
+
+  const dressWithUal = (actor: WorldPassengerActor) => {
+    if (!ualLibrary || actor.ual) return;
+    const ual = createUalCharacter(ualLibrary, {
+      shirt: actor.shirtColor,
+      skin: actor.skinTone,
+      gender: actor.gender,
+    });
+    ual.root.position.set(actor.x, 0, actor.z);
+    ual.root.rotation.y = actor.heading;
+    scene.add(ual.root);
+    actor.ual = ual;
+    actor.rig.root.visible = false;
+    if (actor.mixamoRig) actor.mixamoRig.root.visible = false;
   };
 
   for (const node of busStopNodes) {
@@ -432,6 +477,7 @@ export function createTrafficAndPedestrianSystem(
       const list: WaitingCommuterInfo[] = [];
       for (const pax of worldPassengers) {
         if (pax.nodeId !== nodeId) continue;
+        if (pax.groupId) continue;
         if (pax.state !== 'waiting' && pax.state !== 'hailing' && pax.state !== 'walking_to_door') {
           continue;
         }
@@ -472,7 +518,7 @@ export function createTrafficAndPedestrianSystem(
       allowIslandDestinations: boolean,
     ) {
       const pax = worldPassengers.find((p) => p.id === passengerId);
-      if (!pax || (pax.state !== 'waiting' && pax.state !== 'hailing')) return null;
+      if (!pax || pax.groupId || (pax.state !== 'waiting' && pax.state !== 'hailing')) return null;
       const destNode = NODE_MAP[pax.destinationNodeId];
       if (!allowIslandDestinations && destNode?.isIslandRestricted) {
         const mainlandDests = busStopNodes.filter(
@@ -484,14 +530,6 @@ export function createTrafficAndPedestrianSystem(
           pax.destinationName = pick.name;
         }
       }
-      const dx = doorWorldX - pax.x;
-      const dz = doorWorldZ - pax.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 4.2) {
-        const pull = (dist - 3.2) / dist;
-        pax.x += dx * pull;
-        pax.z += dz * pull;
-      }
       pax.state = 'walking_to_door';
       return pax;
     },
@@ -499,7 +537,10 @@ export function createTrafficAndPedestrianSystem(
       const node = busStopNodes.find((n) => n.id === nodeId);
       if (!node) return 0;
       const currentWaiting = worldPassengers.filter(
-        (p) => p.nodeId === nodeId && (p.state === 'waiting' || p.state === 'hailing' || p.state === 'walking_to_door'),
+        (p) =>
+          !p.groupId &&
+          p.nodeId === nodeId &&
+          (p.state === 'waiting' || p.state === 'hailing' || p.state === 'walking_to_door'),
       );
       const room = Math.max(0, 4 - currentWaiting.length);
       const toSpawn = Math.min(maxToAdd, room);
@@ -513,7 +554,7 @@ export function createTrafficAndPedestrianSystem(
       for (const pax of worldPassengers) {
         if (boarding.length >= freeSeats) break;
         if (pax.nodeId !== nodeId) continue;
-        if (pax.state !== 'waiting' && pax.state !== 'hailing') continue;
+        if (pax.groupId || (pax.state !== 'waiting' && pax.state !== 'hailing')) continue;
         const destNode = NODE_MAP[pax.destinationNodeId];
         if (!allowIslandDestinations && destNode?.isIslandRestricted) {
           // Reassign a mainland destination so mainland vehicles always have eager commuters
@@ -526,19 +567,88 @@ export function createTrafficAndPedestrianSystem(
             pax.destinationName = pick.name;
           }
         }
-        // Step commuter up to the boarding curb if far across the shelter so boarding completes snappily
-        const dx = doorWorldX - pax.x;
-        const dz = doorWorldZ - pax.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 4.2) {
-          const pull = (dist - 3.2) / dist;
-          pax.x += dx * pull;
-          pax.z += dz * pull;
-        }
         pax.state = 'walking_to_door';
         boarding.push(pax);
       }
       return boarding;
+    },
+    spawnCharterGroup(nodeId, groupId, members) {
+      const node = busStopNodes.find((n) => n.id === nodeId);
+      if (!node || members.length === 0) return [];
+      const sideSign = node.x >= 80 ? -1 : 1;
+      const spawned: WorldPassengerActor[] = [];
+      members.forEach((member, slotIndex) => {
+        paxCounter += 1;
+        const gender = member.gender;
+        const rig = createArticulatedHuman({
+          gender,
+          skinTone: member.skinTone,
+          shirtColor: member.shirtColor,
+          trouserColor: member.trouserColor,
+          hairstyle: gender === 'female' ? 'braids' : 'low_cut',
+        });
+        const homeX = node.x + sideSign * (11.2 + (slotIndex % 2) * 1.5);
+        const homeZ = node.z - 1.4 + slotIndex * 1.6;
+        rig.root.position.set(homeX, 0, homeZ);
+        rig.root.rotation.y = sideSign > 0 ? -Math.PI / 2 : Math.PI / 2;
+        scene.add(rig.root);
+        const actor: WorldPassengerActor = {
+          id: member.id,
+          nodeId: node.id,
+          name: member.name,
+          archetype: getLagosCommuterArchetype(member.id),
+          rig,
+          idleAction: 'walking',
+          x: homeX,
+          z: homeZ,
+          homeX,
+          homeZ,
+          heading: rig.root.rotation.y,
+          state: 'walking_to_door',
+          walkPhase: slotIndex * 0.7,
+          seatIndex: -1,
+          destinationNodeId: member.destinationNodeId,
+          destinationName: member.destinationName,
+          fareNaira: member.fareNaira,
+          tenderedNaira: member.fareNaira,
+          patience: 100,
+          skinTone: member.skinTone,
+          shirtColor: member.shirtColor,
+          trouserColor: member.trouserColor,
+          gender,
+          groupId,
+        };
+        if (mixamoLibrary) {
+          const mRig = instantiateMixamoCharacter(
+            mixamoLibrary.sourceObject,
+            mixamoLibrary.sourceReport,
+            mixamoLibrary.clips,
+            {
+              primaryColor: actor.shirtColor,
+              accentColor: actor.skinTone,
+              gender,
+              hasHeadwrap: gender === 'female',
+            },
+          );
+          mRig.root.position.set(actor.x, 0, actor.z);
+          mRig.root.rotation.y = actor.heading;
+          scene.add(mRig.root);
+          actor.mixamoRig = mRig;
+          actor.rig.root.visible = false;
+          stepMixamoCharacter(mRig, 'walking', 0.016);
+        }
+        worldPassengers.push(actor);
+        dressWithUal(actor);
+        spawned.push(actor);
+      });
+      return spawned;
+    },
+    countWalkingToDoor() {
+      return worldPassengers.filter((pax) => pax.state === 'walking_to_door').length;
+    },
+    attachUniversalLibrary(library) {
+      ualLibrary = library;
+      for (const pax of worldPassengers) dressWithUal(pax);
     },
     spawnAlightingPassenger(doorWorldX, doorWorldZ, appearance) {
       const rig = createArticulatedHuman({
@@ -550,7 +660,18 @@ export function createTrafficAndPedestrianSystem(
       });
       rig.root.position.set(doorWorldX, 0, doorWorldZ);
       let mixamoRig: LoadedMixamoCharacter | undefined;
-      if (mixamoLibrary) {
+      let ual: UalCharacter | undefined;
+      if (ualLibrary) {
+        ual = createUalCharacter(ualLibrary, {
+          shirt: appearance.shirtColor,
+          skin: appearance.skinTone,
+          gender: appearance.gender,
+        });
+        ual.root.position.set(doorWorldX, 0, doorWorldZ);
+        ual.play('walking');
+        scene.add(ual.root);
+        rig.root.visible = false;
+      } else if (mixamoLibrary) {
         mixamoRig = instantiateMixamoCharacter(
           mixamoLibrary.sourceObject,
           mixamoLibrary.sourceReport,
@@ -573,6 +694,7 @@ export function createTrafficAndPedestrianSystem(
       transientWalkers.push({
         rig,
         mixamoRig,
+        ual,
         x: doorWorldX,
         z: doorWorldZ,
         vx: Math.cos(angle) * 1.45,
@@ -593,6 +715,8 @@ export function createTrafficAndPedestrianSystem(
       rushHourMultiplier,
       isGreenAtNode,
       onPassengerReachedDoor,
+      onCharterGroupBoarded,
+      onCharterGroupAborted,
     }) {
       const activeCount = Math.max(6, Math.round(traffic.length * trafficDensity));
 
@@ -681,6 +805,11 @@ export function createTrafficAndPedestrianSystem(
         if (pax.state === 'seated') {
           pax.rig.root.visible = false;
           if (pax.mixamoRig) pax.mixamoRig.root.visible = false;
+          if (pax.ual) {
+            pax.ual.root.parent?.remove(pax.ual.root);
+            pax.ual.dispose();
+            pax.ual = undefined;
+          }
           continue;
         }
         if (pax.mixamoRig) {
@@ -690,16 +819,37 @@ export function createTrafficAndPedestrianSystem(
           pax.rig.root.visible = true;
         }
 
+        const poseUal = (role: UalRole) => {
+          if (!pax.ual || pax.state === 'seated') return false;
+          pax.ual.root.visible = true;
+          pax.ual.root.position.set(pax.x, 0, pax.z);
+          pax.ual.root.rotation.y = pax.heading;
+          pax.ual.play(role);
+          pax.ual.update(dt);
+          pax.rig.root.visible = false;
+          if (pax.mixamoRig) pax.mixamoRig.root.visible = false;
+          return true;
+        };
+
         if (pax.state === 'walking_to_door') {
           const dx = doorWorldX - pax.x;
           const dz = doorWorldZ - pax.z;
           const dist = Math.hypot(dx, dz);
-          if (dist < 2.1 || Math.abs(playerSpeedMps) > 4.5) {
+          const pulledAway = Math.abs(playerSpeedMps) > 4.5;
+          if (pax.groupId && pulledAway) {
+            continue;
+          }
+          if (dist < 2.1 || pulledAway) {
             if (dist < 2.1) {
               pax.state = 'seated';
               pax.rig.root.visible = false;
               if (pax.mixamoRig) pax.mixamoRig.root.visible = false;
-              onPassengerReachedDoor(pax);
+              if (pax.ual) {
+                pax.ual.root.parent?.remove(pax.ual.root);
+                pax.ual.dispose();
+                pax.ual = undefined;
+              }
+              if (!pax.groupId) onPassengerReachedDoor(pax);
             } else {
               // Player drove away while passenger was walking -> return to stop
               pax.state = 'waiting';
@@ -710,6 +860,9 @@ export function createTrafficAndPedestrianSystem(
             pax.z += (dz / dist) * step;
             pax.heading = Math.atan2(dx, dz);
             pax.walkPhase += dt * 9.5;
+            if (poseUal('walking')) {
+              continue;
+            }
             if (pax.mixamoRig) {
               pax.mixamoRig.root.position.set(pax.x, 0, pax.z);
               pax.mixamoRig.root.rotation.y = pax.heading;
@@ -729,6 +882,9 @@ export function createTrafficAndPedestrianSystem(
           pax.state = 'hailing';
           pax.heading = Math.atan2(playerX - pax.x, playerZ - pax.z);
           pax.walkPhase += dt * 3.5;
+          if (poseUal('hailing')) {
+            continue;
+          }
           if (pax.mixamoRig) {
             pax.mixamoRig.root.position.set(pax.x, 0, pax.z);
             pax.mixamoRig.root.rotation.y = pax.heading;
@@ -740,6 +896,9 @@ export function createTrafficAndPedestrianSystem(
         } else {
           pax.state = 'waiting';
           pax.walkPhase += dt * 1.4;
+          if (poseUal('idle')) {
+            continue;
+          }
           if (pax.mixamoRig) {
             if (distToPlayer < 90) {
               stepMixamoCharacter(pax.mixamoRig, pax.idleAction, dt);
@@ -748,6 +907,48 @@ export function createTrafficAndPedestrianSystem(
             updateHumanAnimation(pax.rig, 'standing_idle', pax.walkPhase);
           }
         }
+      }
+
+      const charterIds = new Set<string>();
+      for (const pax of worldPassengers) {
+        if (pax.groupId && !settledCharters.has(pax.groupId)) charterIds.add(pax.groupId);
+      }
+      for (const groupId of charterIds) {
+        const members = worldPassengers.filter((p) => p.groupId === groupId);
+        const decision = resolveCharterBoarding({
+          memberStates: members.map((member) => (member.state === 'seated' ? 'seated' : 'walking')),
+          vehicleMovedAway: Math.abs(playerSpeedMps) > 4.5,
+        });
+        if (decision === 'walking') continue;
+        settledCharters.add(groupId);
+        if (decision === 'boarded') {
+          onCharterGroupBoarded(members);
+          continue;
+        }
+        for (let i = worldPassengers.length - 1; i >= 0; i--) {
+          const member = worldPassengers[i];
+          if (member.groupId !== groupId) continue;
+          const angle = Math.random() * Math.PI * 2;
+          if (member.mixamoRig) {
+            member.mixamoRig.root.visible = true;
+            member.rig.root.visible = false;
+          } else {
+            member.rig.root.visible = true;
+          }
+          transientWalkers.push({
+            rig: member.rig,
+            mixamoRig: member.mixamoRig,
+            ual: member.ual,
+            x: member.x,
+            z: member.z,
+            vx: Math.cos(angle) * 1.45,
+            vz: Math.sin(angle) * 1.45,
+            life: 6.5,
+            phase: member.walkPhase,
+          });
+          worldPassengers.splice(i, 1);
+        }
+        onCharterGroupAborted(groupId);
       }
 
       // Step nearby Agbero & LASTMA Traffic Official Mixamo animations
@@ -767,7 +968,15 @@ export function createTrafficAndPedestrianSystem(
         w.z += w.vz * dt;
         w.phase += dt * 6.2;
         const heading = Math.atan2(w.vx, w.vz);
-        if (w.mixamoRig) {
+        if (w.ual) {
+          w.ual.root.visible = true;
+          w.ual.root.position.set(w.x, 0, w.z);
+          w.ual.root.rotation.y = heading;
+          w.ual.play('walking');
+          w.ual.update(dt);
+          if (w.mixamoRig) w.mixamoRig.root.visible = false;
+          w.rig.root.visible = false;
+        } else if (w.mixamoRig) {
           w.mixamoRig.root.position.set(w.x, 0, w.z);
           w.mixamoRig.root.rotation.y = heading;
           stepMixamoCharacter(w.mixamoRig, 'walking', dt);
@@ -783,6 +992,10 @@ export function createTrafficAndPedestrianSystem(
             scene.remove(w.mixamoRig.root);
             w.mixamoRig.dispose();
           }
+          if (w.ual) {
+            scene.remove(w.ual.root);
+            w.ual.dispose();
+          }
           transientWalkers.splice(i, 1);
         }
       }
@@ -791,6 +1004,7 @@ export function createTrafficAndPedestrianSystem(
       disposed = true;
       worldPassengers.forEach((p) => {
         p.rig.dispose();
+        p.ual?.dispose();
         if (p.mixamoRig) {
           scene.remove(p.mixamoRig.root);
           p.mixamoRig.dispose();
@@ -805,6 +1019,7 @@ export function createTrafficAndPedestrianSystem(
       });
       transientWalkers.forEach((w) => {
         w.rig.dispose();
+        w.ual?.dispose();
         if (w.mixamoRig) {
           scene.remove(w.mixamoRig.root);
           w.mixamoRig.dispose();

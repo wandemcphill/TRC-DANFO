@@ -175,8 +175,10 @@ export function evaluateFareCollectionAction(params: {
   timeLabel: string;
   ticketSequence: number;
   conductor: ConductorProfile | null;
+  /** Today's cash in the purse. Change is paid from this, never from banked savings. */
+  purseNaira?: number;
 }): FareCollectionResult {
-  const { passenger, mode, originName, timeLabel, ticketSequence, conductor } = params;
+  const { passenger, mode, originName, timeLabel, ticketSequence, conductor, purseNaira } = params;
   const tendered = passenger.tenderedNaira ?? passenger.fareNaira;
   const exactChangeDue = Math.max(0, tendered - passenger.fareNaira);
   const reactionId = `rx_${passenger.id}_${ticketSequence}_${mode}`;
@@ -266,6 +268,26 @@ export function evaluateFareCollectionAction(params: {
 
   if (mode === 'short_change' && exactChangeDue >= 100) {
     const heldBack = Math.min(100, exactChangeDue);
+    const changeToGive = exactChangeDue - heldBack;
+    if (typeof purseNaira === 'number' && purseNaira < changeToGive) {
+      return {
+        ok: false,
+        reason: `Today's cash (₦${Math.max(0, Math.round(purseNaira)).toLocaleString()}) cannot make ₦${changeToGive.toLocaleString()} change. Ask for small money.`,
+        fareCollectedNaira: 0,
+        changeGivenNaira: 0,
+        moodDelta: 0,
+        ticket: null,
+        reaction: {
+          id: reactionId,
+          speakerName: conductor?.nickname || 'Conductor',
+          text: '"I no get small money for this change. Bring exact fare."',
+          sentiment: 'grumble',
+          moodDelta: 0,
+          timeLabel,
+        },
+        updatedPassenger: passenger,
+      };
+    }
     const ticket: IssuedTicketRecord = {
       ticketNumber: formatTicketSerial(ticketSequence, passenger.destinationName),
       passengerId: passenger.id,
@@ -298,6 +320,26 @@ export function evaluateFareCollectionAction(params: {
         patience: Math.max(10, passenger.patience - 30),
         mood: 'annoyed',
       },
+    };
+  }
+
+  if (typeof purseNaira === 'number' && purseNaira < exactChangeDue) {
+    return {
+      ok: false,
+      reason: `Today's cash (₦${Math.max(0, Math.round(purseNaira)).toLocaleString()}) cannot make ₦${exactChangeDue.toLocaleString()} change. Ask for small money.`,
+      fareCollectedNaira: 0,
+      changeGivenNaira: 0,
+      moodDelta: 0,
+      ticket: null,
+      reaction: {
+        id: reactionId,
+        speakerName: conductor?.nickname || 'Conductor',
+        text: '"Hold on — I no get your change in today’s purse. Bring small money."',
+        sentiment: 'grumble',
+        moodDelta: 0,
+        timeLabel,
+      },
+      updatedPassenger: passenger,
     };
   }
 
@@ -351,6 +393,31 @@ export function evaluateFareCollectionAction(params: {
       mood: 'happy',
     },
   };
+}
+
+/** A drop-off pays a tip and counts a trip only when the vehicle is at that passenger's stop. */
+export function dropoffCompletesTrip(params: {
+  x: number;
+  z: number;
+  destinationX: number;
+  destinationZ: number;
+  radiusM?: number;
+}): boolean {
+  const radius = params.radiusM ?? 16;
+  return Math.hypot(params.x - params.destinationX, params.z - params.destinationZ) <= radius;
+}
+
+/** Seated passengers and people already walking to the door both occupy a seat. */
+export function remainingSeats(capacity: number, seated: number, walkingToDoor: number): number {
+  return Math.max(0, capacity - seated - Math.max(0, walkingToDoor));
+}
+
+/** Paid passengers may leave at their stop. Unpaid passengers stay seated. */
+export function passengersReadyToAlight<T extends { destinationNodeId: string; farePaid: boolean }>(
+  passengers: T[],
+  stopId: string,
+): T[] {
+  return passengers.filter((passenger) => passenger.destinationNodeId === stopId && passenger.farePaid);
 }
 
 /** Build a conductor route callout + crowd murmur reaction when hailing commuters at a bus stop. */

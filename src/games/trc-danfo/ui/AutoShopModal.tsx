@@ -40,6 +40,7 @@ interface AutoShopModalProps {
   onSelectActiveVehicle: (instanceId: string) => void;
   onSetGpsToDealership: (dealership: AutoDealershipData) => void;
   onVisitDealership: (dealership: AutoDealershipData) => void;
+  allowInstantVisit?: boolean;
 }
 
 const ALL_CLASSES: VehicleClassId[] = [
@@ -62,6 +63,7 @@ export const AutoShopModal: React.FC<AutoShopModalProps> = ({
   onSelectActiveVehicle,
   onSetGpsToDealership,
   onVisitDealership,
+  allowInstantVisit = true,
 }) => {
   const [tab, setTab] = useState<'showroom' | 'fleet'>('showroom');
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -343,6 +345,7 @@ export const AutoShopModal: React.FC<AutoShopModalProps> = ({
                     >
                       <Navigation className="w-3 h-3" /> GPS
                     </button>
+                    {allowInstantVisit && (
                     <button
                       type="button"
                       onClick={() => onVisitDealership(entry.dealership)}
@@ -350,6 +353,7 @@ export const AutoShopModal: React.FC<AutoShopModalProps> = ({
                     >
                       Visit Lot
                     </button>
+                    )}
                   </div>
                 </div>
               ))}

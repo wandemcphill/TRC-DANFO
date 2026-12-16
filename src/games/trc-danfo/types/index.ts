@@ -313,6 +313,7 @@ export interface CargoContract {
   fragility: number; // 0 - 1
   status: 'available' | 'accepted' | 'picked_up' | 'delivered' | 'failed';
   acceptedAtSimSec?: number;
+  pickedUpAtIso?: string;
   cargoIntegrity: number; // 0 - 100
 }
 
@@ -368,6 +369,7 @@ export interface LedgerEntry {
     | 'vehicle_sale'
     | 'robbery_loss'
     | 'bank_deposit'
+    | 'bank_withdrawal'
     | 'duel_reward';
   description: string;
   amountNaira: number; // positive = inflow, negative = outflow
@@ -502,6 +504,13 @@ export interface CareerSaveData {
   adCampaigns: AdCampaign[];
   settings: GameSettings;
   sparePartsInventory?: SparePartsInventory;
+  /** Passengers still seated when the career was saved. Empty on a fresh career. */
+  passengersOnBoard?: ActivePassenger[];
+  worldX?: number;
+  worldZ?: number;
+  worldHeading?: number;
+  cargoContracts?: CargoContract[];
+  activeRoute?: RoutePlan | null;
 }
 
 export interface HUDTelemetrySnapshot {
@@ -552,6 +561,7 @@ export interface HUDTelemetrySnapshot {
   passengersOnBoard: number;
   vehicleCapacity: number;
   waitingAtNearbyStop: number;
+  walkingToDoorCount: number;
   nearestStopId: string;
   nearestStopName: string;
   distanceToNearestStopM: number;
@@ -579,5 +589,6 @@ export interface HUDTelemetrySnapshot {
   conductorSpeech: string | null;
   activeRoute: RoutePlan | null;
   nextWaypointDistanceM: number;
+  nextStreetName: string | null;
   duelState: DanfoDuelSession | null;
 }

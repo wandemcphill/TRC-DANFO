@@ -6,7 +6,7 @@
  * Mixamo Asset Inspector/Loader, and Game Settings.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   AdCampaign,
@@ -36,6 +36,7 @@ import {
   CONDUCTOR_ROSTER,
   FUEL_STATIONS,
   VEHICLE_SPECS,
+  vehicleCanHaulCargo,
 } from '../game/config/gameData';
 import {
   BUNDLED_MIXAMO_SKINNED_CHARACTER_PATH,
@@ -82,8 +83,9 @@ interface OperationsHubProps {
   onSelectRoute: (route: RoutePlan | null) => void;
   onTeleportToNode: (nodeId: string) => void;
   onBankCash: () => void;
+  onWithdrawFloat: (amountNaira: number) => void;
   onEndShiftNextDay: () => void;
-  onAcceptCargo: (contractId: string, negotiatedPrice: number) => void;
+  onAcceptCargo: (contractId: string, negotiatedPrice: number) => boolean;
   onBookAdCampaign: (
     input: Omit<AdCampaign, 'id' | 'estimatedImpressions' | 'completedVideoPlays' | 'isDevelopmentData'>,
   ) => Promise<void>;
@@ -136,6 +138,7 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
   onSelectRoute,
   onTeleportToNode,
   onBankCash,
+  onWithdrawFloat,
   onEndShiftNextDay,
   onAcceptCargo,
   onBookAdCampaign,
@@ -154,7 +157,6 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
 
   // Route selection state
   const [destNodeId, setDestNodeId] = useState('yaba_sabo');
-  const [avoidTraffic, setAvoidTraffic] = useState(false);
 
   // Cargo negotiation state
   const [cargoOffers, setCargoOffers] = useState<Record<string, number>>({});
@@ -172,6 +174,8 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
   // Bridge data for Social tab
   const [walletSummary, setWalletSummary] = useState<TRCWalletSummary | null>(null);
   const [rankings, setRankings] = useState<TRCProfitRankingEntry[]>([]);
+  const [rankingsAreDevelopment, setRankingsAreDevelopment] = useState(bridge.mode !== 'trc_production');
+  const [rankingsNote, setRankingsNote] = useState<string | null>(null);
   const [duelHistory, setDuelHistory] = useState<TRCCompetitionRecord[]>([]);
   const [spectatorSessions, setSpectatorSessions] = useState<TRCSpectatorSession[]>([]);
   const [giftCatalog, setGiftCatalog] = useState<TRCGiftItem[]>([]);
@@ -201,7 +205,15 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
       ]);
       if (!active) return;
       if (wRes.data) setWalletSummary(wRes.data);
-      if (rRes.data) setRankings(rRes.data);
+      if (rRes.status === 'success' && rRes.data) {
+        setRankings(rRes.data);
+        setRankingsAreDevelopment(rRes.isDevelopmentData);
+        setRankingsNote(rRes.data.length === 0 ? 'No season results posted yet.' : null);
+      } else {
+        setRankings([]);
+        setRankingsAreDevelopment(rRes.isDevelopmentData);
+        setRankingsNote(rRes.errorMessage || 'Rankings could not be loaded.');
+      }
       if (dRes.data) setDuelHistory(dRes.data);
       if (sRes.data) setSpectatorSessions(sRes.data);
       if (gcRes.data) setGiftCatalog(gcRes.data);
@@ -216,16 +228,27 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
     };
   }, [tab, bridge, player.playerId, economy.seasonNumber, selectedRecipientId]);
 
+  const giftAttemptKeys = useRef(new Map<string, string>());
+
   const handleSendGift = async (giftId: string) => {
     if (!selectedRecipientId) return;
+    const attemptKey = `${selectedRecipientId}:${giftId}`;
+    let idempotencyKey = giftAttemptKeys.current.get(attemptKey);
+    if (!idempotencyKey) {
+      idempotencyKey = crypto.randomUUID();
+      giftAttemptKeys.current.set(attemptKey, idempotencyKey);
+    }
+    const recipient = giftRecipients.find((person) => person.playerId === selectedRecipientId);
     const res = await bridge.gifting.sendGift({
-      idempotencyKey: `gift_${Date.now()}_${giftId}`,
+      idempotencyKey,
       recipientId: selectedRecipientId,
       giftId,
+      recipientName: recipient?.displayName,
     });
     if (res.status === 'success' && res.data) {
+      giftAttemptKeys.current.delete(attemptKey);
       setFeedback(
-        `Sent "${res.data.giftName}" to ${res.data.recipientName} (${res.isDevelopmentData ? 'DEV SANDBOX' : 'VERIFIED TRC'}).`,
+        `Sent "${res.data.giftName}" to ${recipient?.displayName || res.data.recipientName} (${res.isDevelopmentData ? 'DEV SANDBOX' : 'VERIFIED TRC'}).`,
       );
       const [wRes, ghRes] = await Promise.all([
         bridge.wallet.getWalletSummary(player.playerId),
@@ -272,13 +295,27 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
     }
   };
 
-  const plannedRoute = computeRoutePlan({
+  const routeVehicle = activeVehicle?.classId || 'keke_napep';
+  const fastRoute = computeRoutePlan({
     fromNodeId: currentNodeId,
     toNodeId: destNodeId,
-    vehicleClass: activeVehicle?.classId || 'keke_napep',
+    vehicleClass: routeVehicle,
     weather,
     rushHourMultiplier: 1.1,
-    avoidCongestion: avoidTraffic,
+    avoidCongestion: false,
+  });
+  const shortcutRoute = computeRoutePlan({
+    fromNodeId: currentNodeId,
+    toNodeId: destNodeId,
+    vehicleClass: routeVehicle,
+    weather,
+    rushHourMultiplier: 1.1,
+    avoidCongestion: true,
+  });
+  const routeChoices = [fastRoute, shortcutRoute].filter((route, index, all): route is NonNullable<typeof route> => {
+    if (!route) return false;
+    const signature = route.steps.map((step) => step.edgeId).join('|');
+    return all.findIndex((other) => other?.steps.map((step) => step.edgeId).join('|') === signature) === index;
   });
 
   return (
@@ -534,18 +571,13 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                   </select>
                 </div>
 
-                <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={avoidTraffic}
-                    onChange={(e) => setAvoidTraffic(e.target.checked)}
-                    className="accent-[#f4b806]"
-                  />
-                  Prefer Backstreet Shortcut (Avoid Expressway Go-Slow)
-                </label>
-
-                {plannedRoute && (
-                  <div className="p-4 rounded bg-neutral-900 border border-white/10 space-y-2.5 text-xs">
+                {routeChoices.length === 0 && (
+                  <p className="text-xs text-rose-300">
+                    This vehicle cannot legally reach that destination. A Yellow Danfo and a Keke stay off restricted Island roads.
+                  </p>
+                )}
+                {routeChoices.map((plannedRoute) => (
+                  <div key={plannedRoute.id} className="p-4 rounded bg-neutral-900 border border-white/10 space-y-2.5 text-xs">
                     <div className="flex items-center justify-between font-mono-num">
                       <span className="font-bold text-[#f4b806]">{plannedRoute.label}</span>
                       <span>
@@ -559,35 +591,35 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                         <li key={s.edgeId + idx} className="flex justify-between gap-2">
                           <span>
                             {idx + 1}. {s.streetName}
-                            {s.isRestrictedForVehicle && ' [RESTRICTED]'}
                             {s.isFlooded && ' [FLOODED]'}
                           </span>
                           <span className="font-mono-num text-neutral-400">{s.distanceM}m</span>
                         </li>
                       ))}
                     </ol>
-                    <div className="pt-2 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectRoute(plannedRoute);
-                          setFeedback(`GPS locked to ${plannedRoute.destinationName}.`);
-                        }}
-                        className="flex-1 py-2 rounded bg-[#f4b806] text-neutral-950 font-bold cursor-pointer"
-                      >
-                        Activate GPS Route
-                      </button>
-                      {activeRoute && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectRoute(null)}
-                          className="px-3 py-2 rounded bg-neutral-800 text-neutral-300 cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectRoute(plannedRoute);
+                        setFeedback(`GPS locked to ${plannedRoute.label}: ${plannedRoute.destinationName}.`);
+                      }}
+                      className="w-full py-2 rounded bg-[#f4b806] text-neutral-950 font-bold cursor-pointer"
+                    >
+                      Use {plannedRoute.label}
+                    </button>
                   </div>
+                ))}
+                {activeRoute && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectRoute(null);
+                      setFeedback('GPS route cleared.');
+                    }}
+                    className="px-3 py-2 rounded bg-neutral-800 text-neutral-300 text-xs cursor-pointer"
+                  >
+                    Clear active GPS
+                  </button>
                 )}
               </div>
 
@@ -613,9 +645,10 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                     </div>
                   ))}
                 </div>
+                {bridge.mode !== 'trc_production' && (
                 <div className="pt-2">
                   <div className="text-xs text-neutral-400 mb-2">
-                    Quick Inspection Jump (Dev Preview — inspect bridges & landmarks immediately):
+                    Quick Inspection Jump (local test only — a TRC career has to drive):
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {['ojota_park', 'maryland_jct', 'yaba_sabo', 'tmb_north_approach', 'oyingbo_hub', 'marina_cms'].map(
@@ -635,6 +668,7 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                     )}
                   </div>
                 </div>
+                )}
               </div>
             </div>
           )}
@@ -681,6 +715,17 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                 >
                   Deposit Today&apos;s Cash to Bank (₦{economy.currentDayCash.toLocaleString()})
                 </button>
+                {[2_000, 5_000, 10_000].map((amount) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    disabled={economy.bankedSavings <= 0}
+                    onClick={() => onWithdrawFloat(amount)}
+                    className="px-4 py-2 rounded bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 text-neutral-100 text-xs font-semibold border border-white/10 cursor-pointer"
+                  >
+                    Draw ₦{amount.toLocaleString()} change float
+                  </button>
+                ))}
                 <button
                   type="button"
                   onClick={() => {
@@ -760,7 +805,25 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                         <strong className="text-white">{c.destinationName}</strong> · Min Vehicle:{' '}
                         {VEHICLE_SPECS[c.minVehicleClass].name}
                       </div>
-                      {c.status === 'available' && (
+                      {c.status === 'available' && (() => {
+                        const legalRoute = Boolean(
+                          activeVehicle &&
+                            computeRoutePlan({
+                              fromNodeId: currentNodeId,
+                              toNodeId: c.originNodeId,
+                              vehicleClass: activeVehicle.classId,
+                              weather,
+                              rushHourMultiplier: 1,
+                            }) &&
+                            computeRoutePlan({
+                              fromNodeId: c.originNodeId,
+                              toNodeId: c.destinationNodeId,
+                              vehicleClass: activeVehicle.classId,
+                              weather,
+                              rushHourMultiplier: 1,
+                            }),
+                        );
+                        return (
                         <div className="pt-2 border-t border-white/10 space-y-2">
                           <div className="flex items-center justify-between font-mono-num">
                             <span>Negotiate Offer (Guide: ₦{c.guidePriceNaira.toLocaleString()})</span>
@@ -781,16 +844,30 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                           />
                           <button
                             type="button"
+                            disabled={
+                              !activeVehicle ||
+                              !vehicleCanHaulCargo(activeVehicle.classId, c.minVehicleClass) ||
+                              !legalRoute
+                            }
                             onClick={() => {
-                              onAcceptCargo(c.id, offer);
-                              setFeedback(`Accepted cargo "${c.title}" for ₦${offer.toLocaleString()}. Drive to ${c.originName} to load.`);
+                              const accepted = onAcceptCargo(c.id, offer);
+                              if (accepted) {
+                                setFeedback(`Accepted cargo "${c.title}" for ₦${offer.toLocaleString()}. Drive to ${c.originName} to load.`);
+                              }
                             }}
-                            className="w-full py-2 rounded bg-[#f4b806] text-neutral-950 font-bold cursor-pointer"
+                            className="w-full py-2 rounded bg-[#f4b806] text-neutral-950 font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
-                            Accept & Lock GPS to Pickup
+                            {!activeVehicle
+                              ? 'Buy a vehicle first'
+                              : !vehicleCanHaulCargo(activeVehicle.classId, c.minVehicleClass)
+                                ? `Needs ${VEHICLE_SPECS[c.minVehicleClass].name}`
+                                : !legalRoute
+                                  ? 'No legal road in this vehicle'
+                                  : 'Accept & Lock GPS to Pickup'}
                           </button>
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })}
@@ -1055,8 +1132,10 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
             <div className="space-y-6">
               <div className="p-3 rounded bg-amber-950/50 border border-amber-500/30 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Bridge Mode: <strong>{bridge.adapterLabel}</strong> — Local test transactions and
-                  rankings are clearly separated from live TRC production accounts.
+                  Bridge Mode: <strong>{bridge.adapterLabel}</strong> —{' '}
+                  {bridge.mode === 'trc_production'
+                    ? 'Wallet, gifts, and season rankings use the signed-in TRC account. Danfo Duel and spectator stay on this device. Naira is not TRC Coins.'
+                    : 'This is a local test session. Wallet, gifts, and rankings here are not live TRC accounts. Naira is not TRC Coins.'}
                 </span>
                 {walletSummary && (
                   <span className="font-mono-num font-bold text-white">
@@ -1070,8 +1149,10 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                 {/* Profit Rankings */}
                 <div className="p-4 rounded bg-neutral-900 border border-white/10 space-y-3">
                   <h4 className="font-display text-lg font-bold uppercase text-[#f4b806]">
-                    Season {economy.seasonNumber} Net Profit Rankings (Local Test Data)
+                    Season {economy.seasonNumber} Net Profit Rankings (
+                    {rankingsAreDevelopment ? 'Local Test Data' : 'TRC'})
                   </h4>
+                  {rankingsNote && <p className="text-xs text-neutral-400">{rankingsNote}</p>}
                   <div className="space-y-2 text-xs font-mono-num">
                     {rankings.map((r) => (
                       <div
@@ -1136,6 +1217,11 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                       Spectator Mode (Observe Live Lagos Traffic)
                     </h4>
                     <div className="space-y-1.5">
+                      {spectatorSessions.length === 0 && (
+                        <p className="text-neutral-400">
+                          No live TRC spectator stream. The driving camera can still follow local traffic.
+                        </p>
+                      )}
                       {spectatorSessions.map((sess, idx) => (
                         <div
                           key={sess.sessionId}
@@ -1389,6 +1475,12 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                   />
                 </div>
 
+                {bridge.mode === 'trc_production' ? (
+                  <p className="text-neutral-400">
+                    Weather and fuel scarcity follow the Lagos career day. They are not switched by hand.
+                  </p>
+                ) : (
+                  <>
                 <div>
                   <span className="block text-neutral-400 mb-1.5">Weather Conditions</span>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1416,6 +1508,8 @@ export const OperationsHub: React.FC<OperationsHubProps> = ({
                 >
                   {fuelScarcityActive ? 'End Lagos Fuel Scarcity Event' : 'Trigger Fuel Scarcity Event'}
                 </button>
+                  </>
+                )}
 
                 <div className="pt-3 border-t border-white/10 flex gap-2">
                   <button

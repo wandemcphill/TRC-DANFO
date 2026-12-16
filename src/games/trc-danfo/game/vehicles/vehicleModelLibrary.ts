@@ -4,6 +4,7 @@
  * Preserves and loads all 19 real GLB vehicle models supplied in `/public/assets/vehicles/`:
  * - Player Commercial Fleet: Keke Napep, White Korope, Yellow Lagos Danfo, City Transit Bus
  * - Lagos Road Traffic: Okada Motocross Bike, LAWMA-style Garbage Truck, Tourist & School Buses,
+ *   everyday sedans/hatchback/taxi (Mint upgrades), VI sports cars,
  *   SUVs, Luxury & Everyday Sedans, Coupes, Sports Cars, Classic Cars & Street Bicycle.
  *
  * Every GLB is loaded once, uniformly scaled to real-world Lagos dimensions, centered on X/Z,
@@ -14,6 +15,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { VehicleClassId } from '../../types';
 import type { VehicleRig } from './vehicleFactory';
+import { publicModelUrl } from '../assets/publicAssetUrl';
 
 export type TrafficVehicleKind =
   | 'danfo'
@@ -42,7 +44,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'keke_napep',
     label: 'Lagos Keke Napep',
-    url: '/assets/vehicles/keke-napep.glb',
+    url: publicModelUrl('vehicles/keke-napep'),
     targetLengthM: 2.65,
     yawOffsetRad: 0,
     trafficKind: 'keke',
@@ -51,7 +53,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'korope_bus',
     label: 'Lagos Korope Minibus',
-    url: '/assets/vehicles/korope-bus.glb',
+    url: publicModelUrl('vehicles/korope-bus'),
     targetLengthM: 3.35,
     yawOffsetRad: 0,
     trafficKind: 'korope',
@@ -60,7 +62,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'lagos_danfo_bus',
     label: 'Yellow Lagos Danfo Bus',
-    url: '/assets/vehicles/lagos-danfo-bus.glb',
+    url: publicModelUrl('vehicles/lagos-danfo-bus'),
     targetLengthM: 4.85,
     yawOffsetRad: 0,
     trafficKind: 'danfo',
@@ -69,7 +71,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'city_transit_bus',
     label: 'Lagos City Transit Bus',
-    url: '/assets/vehicles/city-transit-bus.glb',
+    url: publicModelUrl('vehicles/city-transit-bus'),
     targetLengthM: 8.4,
     yawOffsetRad: 0,
     trafficKind: 'bus',
@@ -80,7 +82,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'indian_tourist_bus',
     label: 'Intercity Charter Bus',
-    url: '/assets/vehicles/indian-tourist-bus.glb',
+    url: publicModelUrl('vehicles/indian-tourist-bus'),
     targetLengthM: 8.2,
     yawOffsetRad: 0,
     trafficKind: 'bus',
@@ -88,7 +90,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'yellow_school_bus',
     label: 'Lagos School Bus',
-    url: '/assets/vehicles/yellow-school-bus.glb',
+    url: publicModelUrl('vehicles/yellow-school-bus'),
     targetLengthM: 8.1,
     yawOffsetRad: 0,
     trafficKind: 'bus',
@@ -96,7 +98,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'green_garbage_truck',
     label: 'LAWMA Green Garbage Truck',
-    url: '/assets/vehicles/green-garbage-truck.glb',
+    url: publicModelUrl('vehicles/green-garbage-truck'),
     targetLengthM: 6.8,
     yawOffsetRad: 0,
     trafficKind: 'truck',
@@ -104,7 +106,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'blue_motocross_bike',
     label: 'Okada / Motocross Bike',
-    url: '/assets/vehicles/blue-motocross-bike.glb',
+    url: publicModelUrl('vehicles/blue-motocross-bike'),
     targetLengthM: 2.15,
     yawOffsetRad: 0,
     trafficKind: 'okada',
@@ -112,7 +114,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'classic_roadster_bicycle',
     label: 'Street Roadster Bicycle',
-    url: '/assets/vehicles/classic-roadster-bicycle.glb',
+    url: publicModelUrl('vehicles/classic-roadster-bicycle'),
     targetLengthM: 1.85,
     yawOffsetRad: 0,
     trafficKind: 'bicycle',
@@ -122,7 +124,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'champagne_gold_suv',
     label: 'Champagne Gold SUV',
-    url: '/assets/vehicles/champagne-gold-suv.glb',
+    url: publicModelUrl('vehicles/champagne-gold-suv'),
     targetLengthM: 4.8,
     yawOffsetRad: 0,
     trafficKind: 'suv',
@@ -130,7 +132,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'champagne_luxury_sedan',
     label: 'Champagne Luxury Sedan',
-    url: '/assets/vehicles/champagne-luxury-sedan.glb',
+    url: publicModelUrl('vehicles/champagne-luxury-sedan'),
     targetLengthM: 4.75,
     yawOffsetRad: 0,
     trafficKind: 'sedan',
@@ -138,7 +140,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'green_sedan_car',
     label: 'Green Lagos Sedan',
-    url: '/assets/vehicles/green-sedan-car.glb',
+    url: publicModelUrl('vehicles/green-sedan-car'),
     targetLengthM: 4.55,
     yawOffsetRad: 0,
     trafficKind: 'sedan',
@@ -146,23 +148,23 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'burgundy_coupe_car',
     label: 'Burgundy Coupe',
-    url: '/assets/vehicles/burgundy-coupe-car.glb',
+    url: publicModelUrl('vehicles/burgundy-coupe-car'),
     targetLengthM: 4.5,
     yawOffsetRad: 0,
     trafficKind: 'sedan',
   },
   {
-    id: '1940s_convertible_coupe',
-    label: 'Classic 1940s Convertible',
-    url: '/assets/vehicles/1940s-convertible-coupe.glb',
+    id: 'beige_sedan_car',
+    label: 'Beige Lagos Sedan',
+    url: publicModelUrl('vehicles/beige-sedan-car'),
     targetLengthM: 4.55,
     yawOffsetRad: 0,
     trafficKind: 'sedan',
   },
   {
-    id: '1960s_british_roadster',
-    label: 'Classic 1960s Roadster',
-    url: '/assets/vehicles/1960s-british-roadster.glb',
+    id: 'cream_hatchback_car',
+    label: 'Cream Lagos Hatchback',
+    url: publicModelUrl('vehicles/cream-hatchback-car'),
     targetLengthM: 4.2,
     yawOffsetRad: 0,
     trafficKind: 'sedan',
@@ -170,7 +172,7 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'black_sports_car',
     label: 'Black Victoria Island Sports Car',
-    url: '/assets/vehicles/black-sports-car.glb',
+    url: publicModelUrl('vehicles/black-sports-car'),
     targetLengthM: 4.55,
     yawOffsetRad: 0,
     trafficKind: 'sports',
@@ -178,26 +180,26 @@ export const VEHICLE_GLB_CATALOG: readonly VehicleGlbSpec[] = [
   {
     id: 'blue_sports_car',
     label: 'Blue Sports Car',
-    url: '/assets/vehicles/blue-sports-car.glb',
+    url: publicModelUrl('vehicles/blue-sports-car'),
     targetLengthM: 4.5,
     yawOffsetRad: 0,
     trafficKind: 'sports',
   },
   {
-    id: '1990s_supercar',
-    label: '1990s Exotic Supercar',
-    url: '/assets/vehicles/1990s-supercar.glb',
+    id: 'family_sedan_1990s',
+    label: '1990s Family Sedan',
+    url: publicModelUrl('vehicles/1990s-family-sedan'),
     targetLengthM: 4.55,
     yawOffsetRad: 0,
-    trafficKind: 'sports',
+    trafficKind: 'sedan',
   },
   {
-    id: 'cyberpunk_sports_car',
-    label: 'Futuristic Sports Car',
-    url: '/assets/vehicles/cyberpunk-sports-car.glb',
+    id: 'black_city_taxi',
+    label: 'Black City Taxi',
+    url: publicModelUrl('vehicles/black-city-taxi'),
     targetLengthM: 4.65,
     yawOffsetRad: 0,
-    trafficKind: 'sports',
+    trafficKind: 'sedan',
   },
 ] as const;
 

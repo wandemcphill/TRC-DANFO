@@ -163,6 +163,7 @@ export interface TRCPlatformBridge {
       idempotencyKey: string;
       recipientId: string;
       giftId: string;
+      recipientName?: string;
       note?: string;
     }): Promise<BridgeResult<TRCGiftRecord>>;
     getGiftHistory(playerId: string): Promise<BridgeResult<TRCGiftRecord[]>>;

@@ -43,6 +43,7 @@ interface BoardingFareOverlayProps {
   distanceToNearestStopM: number;
   speedKmh: number;
   waitingCommuters: WaitingCommuterInfo[];
+  walkingToDoorCount: number;
   passengers: ActivePassenger[];
   cabinMoodScore: number;
   lastIssuedTicket: IssuedTicketRecord | null;
@@ -91,6 +92,7 @@ export const BoardingFareOverlay: React.FC<BoardingFareOverlayProps> = ({
   distanceToNearestStopM,
   speedKmh,
   waitingCommuters,
+  walkingToDoorCount,
   passengers,
   cabinMoodScore,
   lastIssuedTicket,
@@ -106,7 +108,7 @@ export const BoardingFareOverlay: React.FC<BoardingFareOverlayProps> = ({
 }) => {
   const spec = activeVehicle ? VEHICLE_SPECS[activeVehicle.classId] : null;
   const capacity = spec ? spec.capacity : 0;
-  const freeSeats = Math.max(0, capacity - passengers.length);
+  const freeSeats = Math.max(0, capacity - passengers.length - walkingToDoorCount);
   const withinStopRange = distanceToNearestStopM <= 26;
   const canBoardNow = Boolean(activeVehicle) && withinStopRange && speedKmh <= 18 && freeSeats > 0;
 
@@ -119,7 +121,9 @@ export const BoardingFareOverlay: React.FC<BoardingFareOverlayProps> = ({
     (c) => c.state === 'waiting' || c.state === 'hailing',
   ).length;
   const walkingToDoorCommuters = waitingCommuters.filter((c) => c.state === 'walking_to_door');
-  const alightingHereCount = passengers.filter((p) => p.destinationNodeId === nearestStopId).length;
+  const alightingHereCount = passengers.filter(
+    (p) => p.destinationNodeId === nearestStopId && p.farePaid,
+  ).length;
 
   // Compact visual seat sockets (up to 16 pips; 32-seater groups by pairs)
   const seatSocketCount = capacity <= 16 ? capacity : Math.ceil(capacity / 2);

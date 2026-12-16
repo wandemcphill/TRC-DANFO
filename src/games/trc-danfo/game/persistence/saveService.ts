@@ -9,6 +9,7 @@ import {
   DEFAULT_DRIVER_CUSTOMIZATION,
   DEFAULT_GAME_SETTINGS,
   INITIAL_AD_CAMPAIGNS,
+  INITIAL_CARGO_CONTRACTS,
 } from '../config/gameData';
 import { createInitialEconomyState } from '../economy/economyService';
 import { createInitialSparePartsInventory } from '../maintenance/autoPartsService';
@@ -35,6 +36,8 @@ export function createFreshCareerSave(playerId: string): CareerSaveData {
     adCampaigns: INITIAL_AD_CAMPAIGNS.map((c) => ({ ...c })),
     settings: { ...DEFAULT_GAME_SETTINGS },
     sparePartsInventory: createInitialSparePartsInventory(),
+    cargoContracts: INITIAL_CARGO_CONTRACTS.map((c) => ({ ...c })),
+    activeRoute: null,
   };
 }
 
@@ -78,12 +81,37 @@ export function migrateCareerSave(raw: unknown, fallbackPlayerId: string): Caree
       ...createInitialSparePartsInventory(),
       ...(candidate.sparePartsInventory || {}),
     },
+    passengersOnBoard: Array.isArray(candidate.passengersOnBoard)
+      ? candidate.passengersOnBoard
+      : [],
+    worldX: typeof candidate.worldX === 'number' ? candidate.worldX : undefined,
+    worldZ: typeof candidate.worldZ === 'number' ? candidate.worldZ : undefined,
+    worldHeading: typeof candidate.worldHeading === 'number' ? candidate.worldHeading : undefined,
+    cargoContracts: Array.isArray(candidate.cargoContracts)
+      ? candidate.cargoContracts
+      : fresh.cargoContracts,
+    activeRoute:
+      candidate.activeRoute && Array.isArray(candidate.activeRoute.nodeIds)
+        ? candidate.activeRoute
+        : null,
   };
 }
 
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   return new Promise((resolve) => {
+    let settled = false;
+    let timer = 0;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        db?.close();
+        return;
+      }
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(db);
+    };
+    timer = window.setTimeout(() => finish(null), 1500);
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
@@ -92,10 +120,11 @@ function openDatabase(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_NAME, { keyPath: 'playerId' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => finish(req.result);
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -136,6 +165,28 @@ export async function saveCareerLocal(save: CareerSaveData): Promise<boolean> {
       resolve(false);
     }
   });
+}
+
+/** Prefer the later snapshot that belongs to this player. A foreign player id is ignored. */
+export function newerCareerSave(
+  a: CareerSaveData | null,
+  b: CareerSaveData | null,
+  playerId?: string,
+): CareerSaveData | null {
+  const owned = (save: CareerSaveData | null) => {
+    if (!save) return null;
+    if (playerId && save.playerId !== playerId) return null;
+    return save;
+  };
+  const left = owned(a);
+  const right = owned(b);
+  if (!left) return right;
+  if (!right) return left;
+  const leftTime = Date.parse(left.savedAtIso);
+  const rightTime = Date.parse(right.savedAtIso);
+  if (Number.isNaN(leftTime)) return right;
+  if (Number.isNaN(rightTime)) return left;
+  return leftTime >= rightTime ? left : right;
 }
 
 export async function loadCareerLocal(playerId: string): Promise<CareerSaveData | null> {

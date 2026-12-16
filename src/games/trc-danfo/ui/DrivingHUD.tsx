@@ -58,6 +58,7 @@ interface DrivingHUDProps {
   onTouchInput: (input: Partial<{ throttle: number; brake: number; steer: number }>) => void;
   onCycleWeather: () => void;
   onAdvanceTimePreset: () => void;
+  allowWorldOverrides?: boolean;
   boardingDeskOpen: boolean;
   serviceDeskOpen: boolean;
   autoShopOpen: boolean;
@@ -192,6 +193,7 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
   onTouchInput,
   onCycleWeather,
   onAdvanceTimePreset,
+  allowWorldOverrides = true,
   boardingDeskOpen,
   serviceDeskOpen,
   autoShopOpen,
@@ -240,7 +242,7 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
         : '#f4b806';
 
   const wearArcColor =
-    wearMetrics.status === 'critical'
+    wearMetrics.status === 'critical' || wearMetrics.status === 'stalled'
       ? '#ef4444'
       : wearMetrics.status === 'worn'
         ? '#f59e0b'
@@ -252,7 +254,8 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
     fuelMetrics.status === 'reserve' ||
     fuelMetrics.status === 'empty' ||
     wearMetrics.status === 'worn' ||
-    wearMetrics.status === 'critical';
+    wearMetrics.status === 'critical' ||
+    wearMetrics.status === 'stalled';
 
   return (
     <div className="absolute inset-0 z-10 pointer-events-none flex flex-col justify-between p-4">
@@ -274,34 +277,49 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
           </div>
 
           <div className="mt-1.5 flex items-center gap-3 text-[11px] text-neutral-300 font-mono-num">
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onAdvanceTimePreset();
-              }}
-              title="Cycle Time (Day / Twilight / Night)"
-              className="flex items-center gap-1 hover:text-[#f4b806] transition-colors cursor-pointer"
-            >
-              <TimeIcon className="w-3.5 h-3.5 text-[#f4b806]" />
-              <span>Day {economy.currentDay}</span>
-              <span>{telemetry.worldTimeLabel}</span>
-            </button>
+            {allowWorldOverrides ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onAdvanceTimePreset();
+                }}
+                title="Cycle Time (Day / Twilight / Night)"
+                className="flex items-center gap-1 hover:text-[#f4b806] transition-colors cursor-pointer"
+              >
+                <TimeIcon className="w-3.5 h-3.5 text-[#f4b806]" />
+                <span>Day {economy.currentDay}</span>
+                <span>{telemetry.worldTimeLabel}</span>
+              </button>
+            ) : (
+              <span className="flex items-center gap-1">
+                <TimeIcon className="w-3.5 h-3.5 text-[#f4b806]" />
+                <span>Day {economy.currentDay}</span>
+                <span>{telemetry.worldTimeLabel}</span>
+              </span>
+            )}
             <span className="text-neutral-600">|</span>
-            <button
-              type="button"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onCycleWeather();
-              }}
-              title="Cycle Weather (Clear / Overcast / Light Rain / Heavy Rain)"
-              className="flex items-center gap-1 hover:text-sky-300 transition-colors cursor-pointer capitalize"
-            >
-              <CloudRain className="w-3.5 h-3.5 text-sky-400" />
-              <span>{telemetry.weather.replace('_', ' ')}</span>
-            </button>
+            {allowWorldOverrides ? (
+              <button
+                type="button"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleWeather();
+                }}
+                title="Cycle Weather (Clear / Overcast / Light Rain / Heavy Rain)"
+                className="flex items-center gap-1 hover:text-sky-300 transition-colors cursor-pointer capitalize"
+              >
+                <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                <span>{telemetry.weather.replace('_', ' ')}</span>
+              </button>
+            ) : (
+              <span className="flex items-center gap-1 capitalize">
+                <CloudRain className="w-3.5 h-3.5 text-sky-400" />
+                <span>{telemetry.weather.replace('_', ' ')}</span>
+              </span>
+            )}
           </div>
 
           {/* Authoritative Separated Balances */}
@@ -357,10 +375,11 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
             >
               <Compass className="w-4 h-4 text-[#f4b806] shrink-0" />
               <span className="font-semibold text-neutral-100">
-                To {telemetry.activeRoute.destinationName}
+                {telemetry.nextStreetName || telemetry.activeRoute.destinationName}
               </span>
               <span className="text-neutral-400 font-mono-num">
-                {telemetry.nextWaypointDistanceM}m · ~{telemetry.activeRoute.estimatedMinutes}m
+                {telemetry.nextWaypointDistanceM}m · {telemetry.activeRoute.destinationName} · ~
+                {telemetry.activeRoute.estimatedMinutes}m
               </span>
             </div>
           )}
@@ -383,7 +402,7 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
             </div>
           )}
 
-          {activeVehicle && (fuelMetrics.warningText || wearMetrics.warningText) && (
+          {activeVehicle && (wearMetrics.status === 'stalled' ? wearMetrics.warningText : fuelMetrics.warningText || wearMetrics.warningText) && (
             <button
               type="button"
               tabIndex={-1}
@@ -395,7 +414,11 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
               style={{ backgroundColor: 'rgba(84, 16, 16, 0.94)' }}
             >
               <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-              <span>{fuelMetrics.warningText || wearMetrics.warningText}</span>
+              <span>
+                {wearMetrics.status === 'stalled'
+                  ? wearMetrics.warningText
+                  : fuelMetrics.warningText || wearMetrics.warningText}
+              </span>
             </button>
           )}
 
@@ -850,7 +873,7 @@ export const DrivingHUD: React.FC<DrivingHUDProps> = ({
                   Engine Wear ·{' '}
                   <span
                     className={
-                      wearMetrics.status === 'critical'
+                      wearMetrics.status === 'critical' || wearMetrics.status === 'stalled'
                         ? 'text-red-400'
                         : wearMetrics.status === 'worn'
                           ? 'text-amber-300'
